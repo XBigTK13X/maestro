@@ -1,0 +1,47 @@
+state_dir = "~/.local/state/maestro/runs"
+
+[server]
+host = "0.0.0.0"
+port = 8420
+
+[runner_io]
+idle_prompt_seconds = 3.0
+
+[projects]
+scan_dirs = []
+
+[[projects.paths]]
+title = "Example Project"
+path = "/path/to/your/project"
+prompt_file = "airef/prompt.txt"
+markdown_dir = "airef/checklist"
+default_runner = "agy"
+default_model = "gemini-4-neon-medium"
+
+[[projects.paths]]
+title = "Another Project"
+path = "/path/to/another/project"
+prompt_file = "docs/prompt.txt"
+markdown_dir = "docs/tasks"
+default_runner = "claude"
+default_model = "claude-sonnet-5-5"
+
+[runners.agy]
+binary = "agy"
+default_flags = ["--output-format", "stream-json"]
+models = ["gemini-4-neon-medium", "gemini-4-hydrogen-medium", "claude-opus-5-5-medium", "claude-sonnet-5-5-medium"]
+
+[runners.claude]
+binary = "claude"
+default_flags = ["--permission-mode", "auto", "--output-format", "stream-json", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--verbose"]
+models = ["claude-sonnet-5-5", "claude-opus-5-5"]
+
+[runners.codex]
+binary = "codex"
+default_flags = ["--sandbox", "workspace-write"]
+models = ["gpt-6.3-astra"]
+
+[runners.opencode]
+binary = "opencode"
+default_flags = ["--format", "json", "--auto"]
+models = ["opencode-go/muse-ember-1.1", "opencode-go/kimi-k3.1-pro"]

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <title>Maestro</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Maestro</h1>
+        <span id="selected-repo-status" class="badge badge-idle">IDLE</span>
+      </div>
+      <div class="header-actions">
+        <button id="notify-toggle-btn" class="btn btn-ghost btn-sm" type="button">Notify: Off</button>
+        <button id="reload-config-btn" class="btn btn-ghost btn-sm" type="button">Reload Config</button>
+        <button id="refresh-all-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+      </div>
+    </div>
+
+    <div class="top-nav-grid">
+      <label class="field">
+        <span>Project</span>
+        <select id="project-select" class="input"></select>
+      </label>
+      <label class="field">
+        <span>View</span>
+        <select id="view-select" class="input">
+          <option value="prompts">Prompts</option>
+          <option value="markdown">Markdown</option>
+          <option value="run">Current Run</option>
+        </select>
+      </label>
+      <label id="markdown-file-picker-wrap" class="field hidden">
+        <span>Markdown File</span>
+        <select id="markdown-file-select" class="input mono"></select>
+      </label>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section id="empty-project-state" class="panel hidden">
+      <div class="empty-state">No projects configured in maestro.toml.</div>
+    </section>
+
+    <section id="workspace" class="workspace hidden">
+      <section class="panel controls-panel" aria-label="Job runner and queue">
+        <div class="project-meta-row">
+          <span id="selected-repo-name" class="project-title">Project</span>
+          <span id="selected-repo-path" class="subtext mono"></span>
+        </div>
+
+        <div id="repo-alert-banner" class="alert-banner hidden" role="alert">
+          <div class="alert-banner-content">
+            <div id="repo-alert-title" class="alert-banner-title"></div>
+            <div id="repo-alert-prompt" class="alert-banner-prompt mono"></div>
+          </div>
+          <div class="header-actions">
+            <button id="repo-alert-jump-btn" class="btn btn-sm btn-primary" type="button">Inspect</button>
+            <button id="repo-alert-dismiss-btn" class="btn btn-sm btn-danger hidden" type="button">Dismiss</button>
+          </div>
+        </div>
+
+        <div class="controls-grid">
+          <label class="field">
+            <span>Agent</span>
+            <select id="runner-select" class="input"></select>
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select id="model-select" class="input"></select>
+          </label>
+        </div>
+
+        <div class="action-row">
+          <button id="move-forward-btn" class="btn btn-secondary" type="button">Move Arrow</button>
+          <button id="run-current-btn" class="btn btn-primary" type="button">Run Current</button>
+          <button id="advance-run-btn" class="btn btn-accent" type="button">Advance &amp; Run</button>
+          <button id="view-jobs-btn" class="btn btn-ghost" type="button">View Jobs</button>
+          <button id="stop-run-btn" class="btn btn-danger hidden" type="button">Kill Job</button>
+        </div>
+
+        <form id="feedback-form" class="feedback-form">
+          <div class="feedback-inline">
+            <input id="feedback-input" class="input" type="text" placeholder="Queue ad-hoc prompt or feedback (keeps arrow untouched)...">
+            <button id="run-feedback-btn" class="btn btn-secondary" type="submit">Queue Prompt</button>
+          </div>
+          <label class="checkbox-label">
+            <input id="continue-session-checkbox" type="checkbox">
+            <span>Continue previous session</span>
+          </label>
+        </form>
+
+        <div id="queue-panel" class="queue-panel hidden">
+          <div class="queue-header">
+            <span id="queue-title" class="queue-title">Queued Jobs</span>
+            <div class="queue-actions">
+              <button id="resume-queue-btn" class="btn btn-accent btn-sm hidden" type="button">Resume Queue</button>
+              <button id="clear-queue-btn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="queue-pause-banner" class="banner pending hidden"></div>
+          <div id="queue-list" class="queue-list"></div>
+        </div>
+      </section>
+
+      <section id="view-prompts" class="panel view-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Prompts</h2>
+            <p id="prompt-file-path" class="subtext mono"></p>
+          </div>
+          <span id="prompt-file-badge" class="badge badge-muted">-</span>
+        </div>
+        <div id="prompt-banner" class="banner hidden"></div>
+        <div id="prompt-lines" class="prompt-lines"></div>
+      </section>
+
+      <section id="view-markdown" class="panel view-panel hidden">
+        <div class="panel-header">
+          <h2>Markdown</h2>
+          <span id="markdown-progress-badge" class="badge badge-muted">0 / 0</span>
+        </div>
+        <div id="markdown-checklist" class="markdown-checklist"></div>
+        <details class="markdown-details">
+          <summary class="subtext">Raw Markdown</summary>
+          <pre id="markdown-content" class="code-viewer"></pre>
+        </details>
+      </section>
+
+      <section id="view-run" class="panel view-panel hidden">
+        <div class="panel-header">
+          <h2>Current Run</h2>
+          <div class="header-actions">
+            <button id="kill-run-btn" class="btn btn-danger btn-sm hidden" type="button">Kill Job</button>
+            <button id="dismiss-run-btn" class="btn btn-secondary btn-sm hidden" type="button">Dismiss</button>
+            <button id="back-to-jobs-btn" class="btn btn-ghost btn-sm hidden" type="button">All Jobs</button>
+            <button id="refresh-runs-btn" class="btn btn-ghost btn-sm" type="button">Reload</button>
+          </div>
+        </div>
+        <div id="run-empty-state" class="empty-state">No active run selected. Click a prompt line or View Jobs.</div>
+        <div id="run-detail-panel" class="run-detail hidden">
+          <div class="run-detail-header">
+            <div>
+              <div id="run-detail-title" class="run-detail-title"></div>
+              <div id="run-detail-meta" class="subtext mono"></div>
+            </div>
+            <span id="run-stream-indicator" class="badge badge-muted">LOG</span>
+          </div>
+
+          <div id="agent-prompt-card" class="agent-prompt-card hidden" role="region" aria-live="polite">
+            <div class="agent-prompt-header">
+              <div class="agent-prompt-title-group">
+                <span id="agent-prompt-badge" class="badge badge-waiting-input">WAITING_INPUT</span>
+                <span id="agent-prompt-heading" class="agent-prompt-heading">Agent Waiting for Input</span>
+              </div>
+              <span id="agent-prompt-mode" class="subtext mono"></span>
+            </div>
+            <div id="agent-prompt-text" class="agent-prompt-text mono"></div>
+            <div id="agent-prompt-summary" class="agent-prompt-summary hidden"></div>
+            <div id="agent-prompt-hint" class="agent-prompt-hint hidden"></div>
+            <div id="agent-prompt-quick-actions" class="quick-actions-row hidden">
+              <button id="prompt-accept-btn" class="btn btn-accent" type="button">Accept (y)</button>
+              <button id="prompt-reject-btn" class="btn btn-danger" type="button">Reject (n)</button>
+              <button id="prompt-enter-btn" class="btn btn-secondary" type="button">Send Enter</button>
+            </div>
+            <form id="agent-reply-form" class="agent-reply-form">
+              <input id="agent-reply-input" class="input" type="text" autocomplete="off" placeholder="Type a reply or follow-up instruction...">
+              <button id="agent-reply-send-btn" class="btn btn-primary" type="submit">Send Reply</button>
+            </form>
+          </div>
+
+          <div id="run-detail-usage" class="detail-box usage-box hidden"></div>
+          <div id="run-detail-prompt" class="detail-box hidden"></div>
+          <div id="run-detail-git" class="detail-box hidden"></div>
+          <pre id="run-log-viewer" class="log-viewer"></pre>
+        </div>
+      </section>
+
+      <section id="view-jobs" class="panel view-panel hidden">
+        <div class="panel-header">
+          <h2>Past Jobs</h2>
+          <button id="refresh-jobs-btn" class="btn btn-ghost btn-sm" type="button">Reload</button>
+        </div>
+        <div id="run-history-list" class="history-list">
+          <div class="empty-state">No jobs recorded yet.</div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
