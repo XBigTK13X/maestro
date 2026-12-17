@@ -299,6 +299,10 @@ html, body {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
   min-height: 40px;
   padding: 0.5rem 0.8rem;
   border-radius: 8px;
@@ -805,6 +809,81 @@ html, body {
 
 .log-line-meta {
   color: var(--muted);
+}
+
+.usage-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.86rem;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.usage-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+  border-bottom: 2px solid var(--border);
+}
+
+.usage-table th.usage-num,
+.usage-table td.usage-num {
+  text-align: right;
+}
+
+.usage-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.usage-row-0 {
+  color: #56d4dd;
+}
+
+.usage-row-1 {
+  color: #e3b341;
+}
+
+.usage-row-2 {
+  color: #56d364;
+}
+
+.usage-row-3 {
+  color: #d2a8ff;
+}
+
+.usage-warning {
+  color: #ff7b72;
+  font-weight: 700;
+}
+
+.usage-na {
+  opacity: 0.65;
+}
+
+.usage-service-error {
+  color: #ff7b72;
+  font-size: 0.78rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  margin-top: 0.15rem;
+}
+
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--text);
+  text-decoration: none;
 }
 
 @media (max-width: 640px) {

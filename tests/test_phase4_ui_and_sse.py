@@ -311,7 +311,7 @@ def test_frontend_javascript_syntax_and_logic():
     static_dir = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "src", "maestro", "static")
     )
-    for filename in ("api.js", "render.js", "interactive.js", "app.js"):
+    for filename in ("api.js", "render.js", "interactive.js", "app.js", "usage.js"):
         file_path = os.path.join(static_dir, filename)
         completed = subprocess.run(
             ["node", "--check", file_path],

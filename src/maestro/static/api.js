@@ -31,6 +31,10 @@ export function fetchRunners() {
   return requestJson("/api/runners")
 }
 
+export function fetchUsage() {
+  return requestJson("/api/usage")
+}
+
 export function reloadConfigApi() {
   return requestJson("/api/config/reload", {
     method: "POST",

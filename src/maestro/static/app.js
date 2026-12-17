@@ -33,7 +33,6 @@ import {
   renderRunHistory,
 } from "/static/render.js"
 
-const NOTIFY_STORAGE_KEY = "maestro_notifications_enabled"
 const PROJECT_STORAGE_KEY = "maestro_selected_project"
 const VIEW_STORAGE_KEY = "maestro_active_view"
 const VALID_VIEWS = new Set(["prompts", "markdown", "run", "jobs"])
@@ -58,11 +57,9 @@ const state = {
   eventSource: null,
   rawLogBuffer: "",
   isSendingInput: false,
-  notificationsEnabled: localStorage.getItem(NOTIFY_STORAGE_KEY) !== "false",
 }
 
 const dom = {
-  notifyToggleBtn: document.getElementById("notify-toggle-btn"),
   reloadConfigBtn: document.getElementById("reload-config-btn"),
   refreshAllBtn: document.getElementById("refresh-all-btn"),
   selectedRepoStatus: document.getElementById("selected-repo-status"),
@@ -161,82 +158,6 @@ function closeStream() {
   if (state.eventSource) {
     state.eventSource.close()
     state.eventSource = null
-  }
-}
-
-function browserNotificationsSupported() {
-  return typeof window !== "undefined" && "Notification" in window
-}
-
-function updateNotifyButton() {
-  if (!browserNotificationsSupported()) {
-    dom.notifyToggleBtn.textContent = "Notify: N/A"
-    dom.notifyToggleBtn.disabled = true
-    return
-  }
-  const permission = Notification.permission
-  if (permission === "denied") {
-    dom.notifyToggleBtn.textContent = "Notify: Blocked"
-    dom.notifyToggleBtn.disabled = false
-  } else if (permission === "granted" && state.notificationsEnabled) {
-    dom.notifyToggleBtn.textContent = "Notify: On"
-    dom.notifyToggleBtn.disabled = false
-  } else {
-    dom.notifyToggleBtn.textContent = "Notify: Off"
-    dom.notifyToggleBtn.disabled = false
-  }
-}
-
-async function handleToggleNotifications() {
-  if (!browserNotificationsSupported()) {
-    showToast("Browser notifications are not supported here.", true)
-    return
-  }
-  if (Notification.permission === "denied") {
-    showToast("Notifications are blocked in browser settings.", true)
-    updateNotifyButton()
-    return
-  }
-  if (Notification.permission === "default") {
-    const result = await Notification.requestPermission()
-    state.notificationsEnabled = result === "granted"
-    localStorage.setItem(NOTIFY_STORAGE_KEY, String(state.notificationsEnabled))
-    updateNotifyButton()
-    showToast(result === "granted" ? "Browser notifications enabled." : "Browser notifications declined.")
-    return
-  }
-  state.notificationsEnabled = !state.notificationsEnabled
-  localStorage.setItem(NOTIFY_STORAGE_KEY, String(state.notificationsEnabled))
-  updateNotifyButton()
-  showToast(state.notificationsEnabled ? "Browser notifications enabled." : "Browser notifications muted.")
-}
-
-function sendBrowserNotification(finalMeta) {
-  if (!browserNotificationsSupported()) {
-    return
-  }
-  if (Notification.permission !== "granted" || !state.notificationsEnabled) {
-    return
-  }
-  const repoEntry = state.repos.find((item) => item.slug === finalMeta.repo_id)
-  const repoLabel = repoEntry ? (repoEntry.title || repoEntry.name) : finalMeta.repo_id
-  const title = `Maestro: ${repoLabel} (${finalMeta.status})`
-  const modelPart = finalMeta.model ? `/${finalMeta.model}` : ""
-  const exitPart = finalMeta.exit_code !== null && finalMeta.exit_code !== undefined ? finalMeta.exit_code : "n/a"
-  const durationPart = finalMeta.duration_seconds !== null && finalMeta.duration_seconds !== undefined
-    ? `${Number(finalMeta.duration_seconds).toFixed(1)}s`
-    : "n/a"
-  const reasonText = finalMeta.pending_prompt || finalMeta.failure_reason
-  const body = reasonText
-    ? `${finalMeta.runner}${modelPart}: ${reasonText}`
-    : `${finalMeta.runner}${modelPart} | exit ${exitPart} | ${durationPart}`
-  const notice = new Notification(title, {
-    body,
-    tag: `${finalMeta.run_id}-${finalMeta.status}`,
-  })
-  notice.onclick = () => {
-    window.focus()
-    notice.close()
   }
 }
 
@@ -618,7 +539,6 @@ function applyLiveRunStateChange(repoId, meta) {
 
   if (meta.status === "waiting_input" || meta.status === "needs_input" || meta.status === "failed") {
     setActiveView("run")
-    sendBrowserNotification(meta)
     const snippet = meta.pending_prompt || meta.failure_reason || ""
     const suffix = snippet ? `: ${snippet}` : ""
     showToast(`${nextRepoStatus}${suffix}`, meta.status === "failed")
@@ -711,7 +631,6 @@ async function attachRunStream(repoId, runMeta) {
       if (finalMeta.status === "needs_input" || finalMeta.status === "failed") {
         setActiveView("run")
       } else {
-        sendBrowserNotification(finalMeta)
         const reasonPart = finalMeta.failure_reason ? ` - ${finalMeta.failure_reason}` : ""
         showToast(`Job ${finalMeta.status} (exit ${finalMeta.exit_code ?? "-"})${reasonPart}`)
       }
@@ -1049,7 +968,6 @@ async function handleReloadConfig() {
 function bindEvents() {
   window.addEventListener("beforeunload", closeStream)
   window.addEventListener("pagehide", closeStream)
-  dom.notifyToggleBtn.addEventListener("click", handleToggleNotifications)
   dom.reloadConfigBtn.addEventListener("click", handleReloadConfig)
   dom.refreshAllBtn.addEventListener("click", async () => {
     await loadRepos()
@@ -1103,7 +1021,6 @@ function bindEvents() {
 
 async function init() {
   bindEvents()
-  updateNotifyButton()
   setActiveView(state.activeView)
   try {
     await Promise.all([loadRunners(), loadRepos()])

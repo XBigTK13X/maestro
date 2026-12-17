@@ -153,6 +153,10 @@ def create_app(
     def ui_index() -> FileResponse:
         return FileResponse(os.path.join(static_dir, "index.html"))
 
+    @app.get("/usage", include_in_schema=False)
+    def ui_usage() -> FileResponse:
+        return FileResponse(os.path.join(static_dir, "usage.html"))
+
     @app.get("/api/health", response_model=HealthResponse)
     def api_health() -> HealthResponse:
         return build_health_response(app.state.config, app.state.session_env_result)

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <title>Usage - Maestro</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="brand">
+        <a class="brand-link" href="/">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1>Maestro</h1>
+        </a>
+        <span class="badge badge-active">USAGE</span>
+      </div>
+      <div class="header-actions">
+        <a id="back-to-maestro-btn" class="btn btn-ghost btn-sm" href="/">Back</a>
+        <button id="refresh-usage-btn" class="btn btn-primary btn-sm" type="button">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="usage-toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section class="panel" aria-label="Agent usage summary">
+      <div class="panel-header">
+        <div>
+          <h2>Usage and estimated resets (local time)</h2>
+          <p id="usage-checked-at" class="subtext mono"></p>
+        </div>
+        <span id="usage-status-badge" class="badge badge-running">CHECKING</span>
+      </div>
+
+      <div id="usage-loading" class="empty-state">Checking agent usage...</div>
+      <div id="usage-error" class="banner pending hidden"></div>
+
+      <div id="usage-table-wrap" class="usage-table-wrap hidden">
+        <table id="usage-table" class="usage-table">
+          <thead id="usage-table-head"></thead>
+          <tbody id="usage-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/usage.js"></script>
+</body>
+</html>

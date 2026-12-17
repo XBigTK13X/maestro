@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping
 from pydantic import BaseModel, Field
 
 
-DEFAULT_USAGE_TOOLS = ("agy", "claude", "codex")
+DEFAULT_USAGE_TOOLS = ("agy", "claude", "codex", "opencode")
 PERIODS = ("Window", "Weekly", "Monthly")
 WARNING_PERCENT = 80
 

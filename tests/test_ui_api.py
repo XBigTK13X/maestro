@@ -119,16 +119,33 @@ def test_static_frontend_and_runners_endpoint(tmp_path):
     assert "text/html" in index_headers.get("content-type", "")
     decoded_html = index_body.decode("utf-8")
     assert "Maestro" in decoded_html
-    assert "notify-toggle-btn" in decoded_html
+    assert "notify-toggle-btn" not in decoded_html
+    assert 'id="usage-nav-btn"' in decoded_html
+    assert 'href="/usage"' in decoded_html
     assert "/static/app.js" in decoded_html
     assert "/static/styles.css" in decoded_html
 
-    for asset_path in ("/static/styles.css", "/static/api.js", "/static/render.js", "/static/app.js"):
+    usage_code, usage_headers, usage_body = _asgi_raw_request(app, "GET", "/usage")
+    assert usage_code == 200
+    assert "text/html" in usage_headers.get("content-type", "")
+    decoded_usage_html = usage_body.decode("utf-8")
+    assert "Usage and estimated resets" in decoded_usage_html
+    assert "/static/usage.js" in decoded_usage_html
+    assert 'id="usage-table"' in decoded_usage_html
+
+    for asset_path in (
+        "/static/styles.css",
+        "/static/api.js",
+        "/static/render.js",
+        "/static/app.js",
+        "/static/usage.js",
+    ):
         asset_code, _headers, asset_body = _asgi_raw_request(app, "GET", asset_path)
         assert asset_code == 200
         assert len(asset_body) > 0
         if asset_path == "/static/app.js":
-            assert b"new Notification" in asset_body
+            assert b"new Notification" not in asset_body
+            assert b"Notification" not in asset_body
 
     runners_code, runners_body = _asgi_json(app, "GET", "/api/runners")
     assert runners_code == 200
