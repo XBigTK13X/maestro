@@ -157,13 +157,47 @@ export function renderQueuePanel(elements, queueState, callbacks) {
   }
 }
 
+export function computePromptProgress(promptFile) {
+  if (!promptFile) {
+    return { completed: 0, total: 0, percent: 0 }
+  }
+  const total = Number.isFinite(promptFile.total_prompts)
+    ? Math.max(0, promptFile.total_prompts)
+    : (promptFile.lines || []).filter((lineItem) => !lineItem.is_blank).length
+  if (total === 0) {
+    return { completed: 0, total: 0, percent: 0 }
+  }
+  if (promptFile.status === "COMPLETE") {
+    return { completed: total, total, percent: 100 }
+  }
+  const remaining = Number.isFinite(promptFile.remaining_prompts)
+    ? Math.max(0, Math.min(total, promptFile.remaining_prompts))
+    : total
+  const completed = Math.max(0, Math.min(total, total - remaining))
+  const percent = Math.round((completed / total) * 100)
+  return { completed, total, percent }
+}
+
 export function renderPromptInspector(elements, promptFiles, selectedFileRelPath, callbacks) {
-  const { pathEl, badgeEl, bannerEl, linesEl } = elements
+  const {
+    pathEl,
+    badgeEl,
+    progressEl,
+    progressTrackEl,
+    progressFillEl,
+    progressLabelEl,
+    bannerEl,
+    linesEl,
+  } = elements
   linesEl.innerHTML = ""
 
   if (!promptFiles || promptFiles.length === 0) {
     if (pathEl) {
       pathEl.textContent = ""
+    }
+    if (progressEl) {
+      progressEl.classList.add("hidden")
+      progressEl.classList.remove("complete")
     }
     badgeEl.className = "badge badge-muted"
     badgeEl.textContent = "NONE"
@@ -176,6 +210,18 @@ export function renderPromptInspector(elements, promptFiles, selectedFileRelPath
   const selectedFile = promptFiles.find((item) => item.rel_path === selectedFileRelPath) || promptFiles[0]
   if (pathEl) {
     pathEl.textContent = selectedFile.rel_path
+  }
+
+  if (progressEl && progressFillEl && progressLabelEl) {
+    const progress = computePromptProgress(selectedFile)
+    const taskWord = progress.total === 1 ? "task" : "tasks"
+    progressEl.classList.remove("hidden")
+    progressEl.classList.toggle("complete", selectedFile.status === "COMPLETE")
+    progressFillEl.style.width = `${progress.percent}%`
+    if (progressTrackEl) {
+      progressTrackEl.setAttribute("aria-valuenow", String(progress.percent))
+    }
+    progressLabelEl.textContent = `${progress.completed}/${progress.total} ${taskWord}`
   }
 
   badgeEl.className = badgeClassForStatus(selectedFile.status)

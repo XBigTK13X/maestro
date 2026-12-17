@@ -491,6 +491,40 @@ html, body {
   padding: 0.75rem 0;
 }
 
+.prompt-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+
+.prompt-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.prompt-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.prompt-progress.complete .prompt-progress-fill {
+  background: var(--accent);
+}
+
+.prompt-progress-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .prompt-lines {
   display: flex;
   flex-direction: column;

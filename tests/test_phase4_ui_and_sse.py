@@ -265,6 +265,10 @@ def test_phase4_static_assets_and_markup(tmp_path):
     for element_id in (
         "repo-alert-banner",
         "repo-alert-jump-btn",
+        "prompt-progress",
+        "prompt-progress-track",
+        "prompt-progress-fill",
+        "prompt-progress-label",
         "agent-prompt-card",
         "agent-prompt-text",
         "agent-prompt-quick-actions",
@@ -276,6 +280,7 @@ def test_phase4_static_assets_and_markup(tmp_path):
         "agent-reply-send-btn",
     ):
         assert f'id="{element_id}"' in html
+    assert html.index('id="prompt-progress"') < html.index('id="prompt-lines"')
 
     css_code, _css_headers, css_bytes = _asgi_raw_request(app, "GET", "/static/styles.css")
     assert css_code == 200
@@ -286,6 +291,8 @@ def test_phase4_static_assets_and_markup(tmp_path):
         "@keyframes pulse-amber",
         ".agent-prompt-card",
         ".log-line-user-input",
+        ".prompt-progress",
+        ".prompt-progress-fill",
     ):
         assert css_token in css_text
 
@@ -333,10 +340,22 @@ def test_frontend_javascript_syntax_and_logic():
         "const interactiveSource = " + json.dumps(interactive_source) + ";\n"
         "const strippedInteractive = interactiveSource.replace(/^import .*$/gm, '');\n"
         "const combined = renderSource.replace(/^export /gm, '') + '\\n' + strippedInteractive.replace(/^export /gm, '');\n"
-        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, isUserInputLogLine, resolveInteractiveRunContext };');\n"
+        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, computePromptProgress, isUserInputLogLine, resolveInteractiveRunContext };');\n"
         "const api = loader();\n"
         "if (api.badgeClassForStatus('WAITING_INPUT') !== 'badge badge-waiting-input') throw new Error('bad waiting badge');\n"
         "if (api.badgeClassForStatus('NEEDS_INPUT') !== 'badge badge-needs-input') throw new Error('bad needs badge');\n"
+        "const pNull = api.computePromptProgress(null);\n"
+        "if (pNull.completed !== 0 || pNull.total !== 0 || pNull.percent !== 0) throw new Error('bad null progress');\n"
+        "const pPending = api.computePromptProgress({ status: 'PENDING', total_prompts: 5, remaining_prompts: 5 });\n"
+        "if (pPending.completed !== 0 || pPending.total !== 5 || pPending.percent !== 0) throw new Error('bad pending progress');\n"
+        "const pActive = api.computePromptProgress({ status: 'ACTIVE', total_prompts: 5, remaining_prompts: 2 });\n"
+        "if (pActive.completed !== 3 || pActive.total !== 5 || pActive.percent !== 60) throw new Error('bad active progress');\n"
+        "const pLast = api.computePromptProgress({ status: 'ACTIVE', total_prompts: 5, remaining_prompts: 0 });\n"
+        "if (pLast.completed !== 5 || pLast.total !== 5 || pLast.percent !== 100) throw new Error('bad last progress');\n"
+        "const pComplete = api.computePromptProgress({ status: 'COMPLETE', total_prompts: 5, remaining_prompts: 0 });\n"
+        "if (pComplete.completed !== 5 || pComplete.total !== 5 || pComplete.percent !== 100) throw new Error('bad complete progress');\n"
+        "const pEmpty = api.computePromptProgress({ status: 'PENDING', total_prompts: 0, remaining_prompts: 0 });\n"
+        "if (pEmpty.completed !== 0 || pEmpty.total !== 0 || pEmpty.percent !== 0) throw new Error('bad empty progress');\n"
         "if (!api.isUserInputLogLine('[2026-12-14T12:00:00Z] [USER INPUT] accept (y)')) throw new Error('missed user input line');\n"
         "if (api.isUserInputLogLine('normal output line')) throw new Error('false positive user input line');\n"
         "const waitCtx = api.resolveInteractiveRunContext({ status: 'WAITING_INPUT', active_run: { run_id: 'r1', status: 'waiting_input', pending_prompt: 'Proceed? [y/N]:', suggested_actions: ['accept', 'reject', 'enter'], runner: 'agy' }, last_run: null });\n"
