@@ -264,3 +264,110 @@ def test_interactive_js_renders_agy_stream_json_live():
     )
     assert completed.returncode == 0, completed.stderr
     assert "AGY_STREAM_JS_OK" in completed.stdout
+
+
+def test_extract_final_output_block_across_runners():
+    static_dir = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "maestro", "static")
+    )
+    with open(os.path.join(static_dir, "render.js"), "r", encoding="utf-8") as handle:
+        render_source = handle.read()
+    with open(os.path.join(static_dir, "interactive.js"), "r", encoding="utf-8") as handle:
+        interactive_source = handle.read()
+
+    agy_stream = _sample_agy_stream("Updated header layout.\nAll 115 tests passed.")
+    claude_stream = "\n".join(
+        [
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "Checking files first."},
+                            {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}},
+                        ]
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "user",
+                    "message": {
+                        "content": [{"type": "tool_result", "content": "10 passed"}]
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "Completed the refactor.\n- Simplified routes\n- Verified tests"},
+                        ]
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "result": "Completed the refactor.\n- Simplified routes\n- Verified tests",
+                }
+            ),
+            "[maestro] usage after: claude: Window 20%",
+        ]
+    )
+    opencode_stream = "\n".join(
+        [
+            json.dumps({"type": "text", "part": {"text": "Running checks..."}}),
+            json.dumps({"type": "tool_use", "part": {"tool": "bash", "state": {"input": {"command": "pytest"}}}}),
+            json.dumps({"type": "text", "part": {"text": "Finished opencode task."}}),
+            json.dumps({"type": "step_finish", "part": {"reason": "stop"}}),
+        ]
+    )
+    codex_plain = "\n".join(
+        [
+            "[maestro] usage before: codex: Window 5%",
+            "thinking",
+            "Let me run tests.",
+            "exec",
+            "/bin/bash -lc 'pytest -q'",
+            "5 passed",
+            "codex",
+            "Finished updating the layout.",
+            "Verified with pytest.",
+            "tokens used",
+            "3,210",
+            "[maestro] usage after: codex: Window 6%",
+        ]
+    )
+
+    node_script = (
+        "const renderSource = " + json.dumps(render_source) + ";\n"
+        "const interactiveSource = " + json.dumps(interactive_source) + ";\n"
+        "const agyStream = " + json.dumps(agy_stream) + ";\n"
+        "const claudeStream = " + json.dumps(claude_stream) + ";\n"
+        "const opencodeStream = " + json.dumps(opencode_stream) + ";\n"
+        "const codexPlain = " + json.dumps(codex_plain) + ";\n"
+        "const strippedInteractive = interactiveSource.replace(/^import .*$/gm, '');\n"
+        "const combined = renderSource.replace(/^export /gm, '') + '\\n' + strippedInteractive.replace(/^export /gm, '');\n"
+        "const loader = new Function(combined + '\\nreturn { extractFinalOutputBlock };');\n"
+        "const api = loader();\n"
+        "const agyOut = api.extractFinalOutputBlock(agyStream);\n"
+        "if (agyOut !== 'Updated header layout.\\nAll 115 tests passed.') throw new Error('bad agy out: ' + agyOut);\n"
+        "const claudeOut = api.extractFinalOutputBlock(claudeStream);\n"
+        "if (claudeOut !== 'Completed the refactor.\\n- Simplified routes\\n- Verified tests') throw new Error('bad claude out: ' + claudeOut);\n"
+        "const opencodeOut = api.extractFinalOutputBlock(opencodeStream);\n"
+        "if (opencodeOut !== 'Finished opencode task.') throw new Error('bad opencode out: ' + opencodeOut);\n"
+        "const codexOut = api.extractFinalOutputBlock(codexPlain);\n"
+        "if (codexOut !== 'Finished updating the layout.\\nVerified with pytest.') throw new Error('bad codex out: ' + codexOut);\n"
+        "console.log('FINAL_OUTPUT_EXTRACT_OK');\n"
+    )
+    completed = subprocess.run(
+        ["node", "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "FINAL_OUTPUT_EXTRACT_OK" in completed.stdout

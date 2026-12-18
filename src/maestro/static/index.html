@@ -16,6 +16,7 @@
         <span id="selected-repo-status" class="badge badge-idle">IDLE</span>
       </div>
       <div class="header-actions">
+        <button id="view-jobs-btn" class="btn btn-ghost btn-sm" type="button">View Jobs</button>
         <a id="usage-nav-btn" class="btn btn-ghost btn-sm" href="/usage">Usage</a>
         <button id="reload-config-btn" class="btn btn-ghost btn-sm" type="button">Reload Config</button>
         <button id="refresh-all-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
@@ -50,12 +51,7 @@
     </section>
 
     <section id="workspace" class="workspace hidden">
-      <section class="panel controls-panel" aria-label="Job runner and queue">
-        <div class="project-meta-row">
-          <span id="selected-repo-name" class="project-title">Project</span>
-          <span id="selected-repo-path" class="subtext mono"></span>
-        </div>
-
+      <section id="controls-panel" class="panel controls-panel" aria-label="Job runner and queue">
         <div id="repo-alert-banner" class="alert-banner hidden" role="alert">
           <div class="alert-banner-content">
             <div id="repo-alert-title" class="alert-banner-title"></div>
@@ -67,35 +63,30 @@
           </div>
         </div>
 
-        <div class="controls-grid">
-          <label class="field">
-            <span>Agent</span>
-            <select id="runner-select" class="input"></select>
-          </label>
-          <label class="field">
-            <span>Model</span>
-            <select id="model-select" class="input"></select>
-          </label>
-        </div>
-
-        <div class="action-row">
-          <button id="move-forward-btn" class="btn btn-secondary" type="button">Move Arrow</button>
-          <button id="run-current-btn" class="btn btn-primary" type="button">Run Current</button>
-          <button id="advance-run-btn" class="btn btn-accent" type="button">Advance &amp; Run</button>
-          <button id="view-jobs-btn" class="btn btn-ghost" type="button">View Jobs</button>
-          <button id="stop-run-btn" class="btn btn-danger hidden" type="button">Kill Job</button>
-        </div>
-
-        <form id="feedback-form" class="feedback-form">
-          <div class="feedback-inline">
-            <input id="feedback-input" class="input" type="text" placeholder="Queue ad-hoc prompt or feedback (keeps arrow untouched)...">
-            <button id="run-feedback-btn" class="btn btn-secondary" type="submit">Queue Prompt</button>
+        <div id="run-launch-controls" class="run-launch-controls">
+          <div class="controls-grid">
+            <label class="field">
+              <span>Agent</span>
+              <select id="runner-select" class="input"></select>
+            </label>
+            <label class="field">
+              <span>Model</span>
+              <select id="model-select" class="input"></select>
+            </label>
+            <button id="advance-run-btn" class="btn btn-accent" type="button">Advance &amp; Run</button>
           </div>
-          <label class="checkbox-label">
-            <input id="continue-session-checkbox" type="checkbox">
-            <span>Continue previous session</span>
-          </label>
-        </form>
+
+          <form id="feedback-form" class="feedback-form">
+            <div class="feedback-inline">
+              <input id="feedback-input" class="input" type="text" placeholder="Run ad-hoc prompt or feedback (keeps arrow untouched)...">
+              <button id="run-feedback-btn" class="btn btn-secondary" type="submit">Run Prompt</button>
+            </div>
+            <label class="checkbox-label">
+              <input id="continue-session-checkbox" type="checkbox">
+              <span>Continue previous session</span>
+            </label>
+          </form>
+        </div>
 
         <div id="queue-panel" class="queue-panel hidden">
           <div class="queue-header">
@@ -185,7 +176,14 @@
           <div id="run-detail-usage" class="detail-box usage-box hidden"></div>
           <div id="run-detail-prompt" class="detail-box hidden"></div>
           <div id="run-detail-git" class="detail-box hidden"></div>
-          <pre id="run-log-viewer" class="log-viewer"></pre>
+          <div id="run-output-section" class="run-output-section">
+            <div id="run-output-toolbar" class="run-output-toolbar hidden">
+              <span id="run-output-label" class="run-output-label">Final Output</span>
+              <button id="toggle-full-log-btn" class="btn btn-ghost btn-sm" type="button">Show Full Log</button>
+            </div>
+            <div id="run-final-output" class="final-output-viewer hidden"></div>
+            <pre id="run-log-viewer" class="log-viewer"></pre>
+          </div>
         </div>
       </section>
 

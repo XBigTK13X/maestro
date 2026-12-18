@@ -631,3 +631,157 @@ export function renderLogViewer(container, rawLogText) {
   flushPendingDelta()
   container.appendChild(fragment)
 }
+
+const AUDIT_LINE_REGEX = /^\[[^\]]+\]\s+\[USER INPUT\]|^\[maestro\]/
+const FOOTER_METADATA_REGEX = /^(?:tokens?\s+used|[\d,]+(?:\s+tokens?)?|(?:session|thread|conversation)[_\s-]?id\s*[:=].*|cost\s*[:=].*|duration\s*[:=].*|-{3,}|={3,})$/i
+
+export function extractFinalOutputBlock(rawLogText) {
+  if (!rawLogText) {
+    return ""
+  }
+  const normalized = String(rawLogText).replace(/\r\n/g, "\n")
+  const lines = normalized.split("\n")
+
+  let sawStructuredJson = false
+  let finalResultText = ""
+  let textAfterLastTool = []
+  let pendingAgentDelta = ""
+
+  function flushAgentDelta() {
+    const trimmedDelta = pendingAgentDelta.trim()
+    if (trimmedDelta) {
+      textAfterLastTool.push(trimmedDelta)
+    }
+    pendingAgentDelta = ""
+  }
+
+  function resetAfterTool() {
+    pendingAgentDelta = ""
+    textAfterLastTool = []
+  }
+
+  for (let ii = 0; ii < lines.length; ii += 1) {
+    const trimmed = lines[ii].trim()
+    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+      continue
+    }
+    let parsed = null
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch (_err) {
+      continue
+    }
+    if (!parsed || typeof parsed !== "object") {
+      continue
+    }
+
+    if (typeof parsed.event === "string") {
+      sawStructuredJson = true
+      if (parsed.event === "step_update" && parsed.step_update && typeof parsed.step_update === "object") {
+        const step = parsed.step_update
+        if (step.step_type === "tool") {
+          resetAfterTool()
+        } else if (step.step_type === "agent_response") {
+          if (typeof step.text_delta === "string" && step.text_delta.length > 0) {
+            pendingAgentDelta += step.text_delta
+          }
+          if (String(step.state || "").toUpperCase() === "DONE") {
+            flushAgentDelta()
+          }
+        }
+      } else if (parsed.event === "result" && parsed.result && typeof parsed.result === "object") {
+        flushAgentDelta()
+        if (typeof parsed.result.response === "string" && parsed.result.response.trim()) {
+          finalResultText = parsed.result.response.trim()
+        }
+      }
+      continue
+    }
+
+    if (typeof parsed.type !== "string") {
+      continue
+    }
+    sawStructuredJson = true
+
+    if (parsed.type === "assistant" && parsed.message && typeof parsed.message === "object") {
+      const content = parsed.message.content
+      if (typeof content === "string" && content.trim()) {
+        textAfterLastTool.push(content.trim())
+      } else if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== "object") {
+            continue
+          }
+          if (block.type === "tool_use") {
+            resetAfterTool()
+          } else if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+            textAfterLastTool.push(block.text.trim())
+          }
+        }
+      }
+    } else if (parsed.type === "user" && parsed.message && typeof parsed.message === "object") {
+      if (Array.isArray(parsed.message.content) && parsed.message.content.some((block) => block && block.type === "tool_result")) {
+        resetAfterTool()
+      }
+    } else if (parsed.type === "control_request") {
+      resetAfterTool()
+    } else if (parsed.type === "result") {
+      if (typeof parsed.result === "string" && parsed.result.trim()) {
+        finalResultText = parsed.result.trim()
+      }
+    } else if (parsed.type === "tool_use") {
+      resetAfterTool()
+    } else if (parsed.type === "text") {
+      const part = parsed.part && typeof parsed.part === "object" ? parsed.part : null
+      const textVal = (part && typeof part.text === "string" ? part.text : parsed.text) || ""
+      if (textVal.trim()) {
+        textAfterLastTool.push(textVal.trim())
+      }
+    } else if (parsed.type === "item.completed" && parsed.item && typeof parsed.item === "object") {
+      if (parsed.item.type === "agent_message" || parsed.item.type === "assistant_message") {
+        if (typeof parsed.item.text === "string" && parsed.item.text.trim()) {
+          textAfterLastTool.push(parsed.item.text.trim())
+        }
+      } else if (parsed.item.type === "command_execution" || parsed.item.type === "mcp_tool_call" || parsed.item.type === "file_change") {
+        resetAfterTool()
+      }
+    }
+  }
+
+  if (sawStructuredJson) {
+    flushAgentDelta()
+    const combinedText = textAfterLastTool.join("\n\n").trim()
+    if (combinedText) {
+      return combinedText
+    }
+    return finalResultText
+  }
+
+  const cleanedLines = []
+  for (let ii = 0; ii < lines.length; ii += 1) {
+    if (AUDIT_LINE_REGEX.test(lines[ii].trim())) {
+      continue
+    }
+    cleanedLines.push(lines[ii])
+  }
+
+  while (cleanedLines.length > 0) {
+    const tail = cleanedLines[cleanedLines.length - 1].trim()
+    if (!tail || FOOTER_METADATA_REGEX.test(tail)) {
+      cleanedLines.pop()
+      continue
+    }
+    break
+  }
+
+  let splitIndex = -1
+  for (let ii = 0; ii < cleanedLines.length; ii += 1) {
+    const trimmedLine = cleanedLines[ii].trim()
+    if (/^codex$/i.test(trimmedLine) || trimmedLine.startsWith("[tool]")) {
+      splitIndex = ii
+    }
+  }
+
+  const targetLines = splitIndex >= 0 ? cleanedLines.slice(splitIndex + 1) : cleanedLines
+  return targetLines.join("\n").trim()
+}

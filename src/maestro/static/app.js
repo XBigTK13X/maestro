@@ -1,5 +1,4 @@
 import {
-  advanceArrowApi,
   clearQueueApi,
   dismissRunApi,
   fetchRepos,
@@ -18,6 +17,7 @@ import {
   toggleMarkdownApi,
 } from "/static/api.js"
 import {
+  extractFinalOutputBlock,
   renderInteractivePromptCard,
   renderLogViewer,
   renderRepoAlertBanner,
@@ -56,6 +56,7 @@ const state = {
   activeView: loadSavedView(),
   eventSource: null,
   rawLogBuffer: "",
+  showFullLog: false,
   isSendingInput: false,
 }
 
@@ -71,8 +72,8 @@ const dom = {
   toast: document.getElementById("toast"),
   emptyProjectState: document.getElementById("empty-project-state"),
   workspace: document.getElementById("workspace"),
-  selectedRepoName: document.getElementById("selected-repo-name"),
-  selectedRepoPath: document.getElementById("selected-repo-path"),
+  controlsPanel: document.getElementById("controls-panel"),
+  runLaunchControls: document.getElementById("run-launch-controls"),
   repoAlertBanner: document.getElementById("repo-alert-banner"),
   repoAlertTitle: document.getElementById("repo-alert-title"),
   repoAlertPrompt: document.getElementById("repo-alert-prompt"),
@@ -80,11 +81,8 @@ const dom = {
   repoAlertDismissBtn: document.getElementById("repo-alert-dismiss-btn"),
   runnerSelect: document.getElementById("runner-select"),
   modelSelect: document.getElementById("model-select"),
-  moveForwardBtn: document.getElementById("move-forward-btn"),
-  runCurrentBtn: document.getElementById("run-current-btn"),
   advanceRunBtn: document.getElementById("advance-run-btn"),
   viewJobsBtn: document.getElementById("view-jobs-btn"),
-  stopRunBtn: document.getElementById("stop-run-btn"),
   feedbackForm: document.getElementById("feedback-form"),
   feedbackInput: document.getElementById("feedback-input"),
   continueSessionCheckbox: document.getElementById("continue-session-checkbox"),
@@ -139,6 +137,10 @@ const dom = {
   agentReplyForm: document.getElementById("agent-reply-form"),
   agentReplyInput: document.getElementById("agent-reply-input"),
   agentReplySendBtn: document.getElementById("agent-reply-send-btn"),
+  runOutputToolbar: document.getElementById("run-output-toolbar"),
+  runOutputLabel: document.getElementById("run-output-label"),
+  toggleFullLogBtn: document.getElementById("toggle-full-log-btn"),
+  runFinalOutput: document.getElementById("run-final-output"),
   runLogViewer: document.getElementById("run-log-viewer"),
 }
 
@@ -196,9 +198,30 @@ function setActiveView(viewName) {
   }
   dom.markdownFilePickerWrap.classList.toggle("hidden", normalizedView !== "markdown")
   dom.backToJobsBtn.classList.toggle("hidden", state.runs.length === 0)
-  if (normalizedView === "run" && state.rawLogBuffer) {
+  if (normalizedView === "run" && state.rawLogBuffer && !dom.runLogViewer.classList.contains("hidden")) {
     dom.runLogViewer.scrollTop = dom.runLogViewer.scrollHeight
   }
+}
+
+function syncRunOutputView() {
+  const isCompleted = Boolean(state.inspectedRunMeta && state.inspectedRunMeta.status === "completed")
+  const finalBlock = isCompleted ? extractFinalOutputBlock(state.rawLogBuffer) : ""
+  if (isCompleted && finalBlock) {
+    dom.runOutputToolbar.classList.remove("hidden")
+    dom.runFinalOutput.textContent = finalBlock
+    dom.runOutputLabel.textContent = state.showFullLog ? "Full Log" : "Final Output"
+    dom.toggleFullLogBtn.textContent = state.showFullLog ? "Show Final Output" : "Show Full Log"
+    dom.runFinalOutput.classList.toggle("hidden", state.showFullLog)
+    dom.runLogViewer.classList.toggle("hidden", !state.showFullLog)
+    if (state.showFullLog) {
+      dom.runLogViewer.scrollTop = dom.runLogViewer.scrollHeight
+    }
+    return
+  }
+  dom.runOutputToolbar.classList.add("hidden")
+  dom.runFinalOutput.classList.add("hidden")
+  dom.runFinalOutput.textContent = ""
+  dom.runLogViewer.classList.remove("hidden")
 }
 
 function populateModelsForRunner(runnerName) {
@@ -272,11 +295,19 @@ function getQueuePanelElements() {
   }
 }
 
+function syncControlsPanelVisibility() {
+  const hasVisibleControls = !dom.runLaunchControls.classList.contains("hidden")
+    || !dom.repoAlertBanner.classList.contains("hidden")
+    || !dom.queuePanel.classList.contains("hidden")
+  dom.controlsPanel.classList.toggle("hidden", !hasVisibleControls)
+}
+
 function syncInteractivePromptUI() {
   const bannerContext = resolveInteractiveRunContext(state.repoDetail, null)
   renderRepoAlertBanner(getAlertBannerElements(), bannerContext)
   const cardContext = resolveInteractiveRunContext(state.repoDetail, state.inspectedRunMeta)
   renderInteractivePromptCard(getPromptCardElements(), cardContext, state.isSendingInput)
+  syncControlsPanelVisibility()
 }
 
 function syncRepoSummaryStatus(repoId, repoBadgeStatus, runMeta) {
@@ -302,16 +333,10 @@ function updateControlsState() {
   const isRunning = detail.status === "RUNNING" || detail.status === "WAITING_INPUT"
   const isDismissable = detail.status === "FAILED" || detail.status === "NEEDS_INPUT"
   const canKill = isRunning || isDismissable
-  dom.selectedRepoName.textContent = detail.repo.title || detail.repo.name
-  dom.selectedRepoPath.textContent = detail.repo.path
   dom.selectedRepoStatus.className = badgeClassForStatus(detail.status)
   dom.selectedRepoStatus.textContent = detail.status
 
-  dom.moveForwardBtn.disabled = isRunning
-  dom.runCurrentBtn.textContent = isRunning ? "Queue Current" : "Run Current"
-  dom.advanceRunBtn.textContent = isRunning ? "Queue Next" : "Advance & Run"
-  dom.runFeedbackBtn.textContent = isRunning ? "Queue Prompt" : "Run Prompt"
-  dom.stopRunBtn.classList.toggle("hidden", !canKill)
+  dom.runLaunchControls.classList.toggle("hidden", isRunning)
   dom.killRunBtn.classList.toggle("hidden", !canKill)
   dom.dismissRunBtn.classList.toggle("hidden", !isDismissable)
   dom.repoAlertDismissBtn.classList.toggle("hidden", !isDismissable)
@@ -386,10 +411,12 @@ async function loadRepos() {
     state.selectedRepoId = null
     dom.emptyProjectState.classList.remove("hidden")
     dom.workspace.classList.add("hidden")
+    dom.viewJobsBtn.classList.add("hidden")
     renderProjectSelect(dom.projectSelect, [], null)
     return
   }
   dom.emptyProjectState.classList.add("hidden")
+  dom.viewJobsBtn.classList.remove("hidden")
   if (!state.selectedRepoId || !state.repos.some((item) => item.slug === state.selectedRepoId)) {
     state.selectedRepoId = state.repos[0].slug
   }
@@ -498,9 +525,11 @@ async function selectRepo(repoId) {
     state.selectedRunId = null
     state.inspectedRunMeta = null
     state.rawLogBuffer = ""
+    state.showFullLog = false
     dom.runDetailPanel.classList.add("hidden")
     dom.runEmptyState.classList.remove("hidden")
     dom.runLogViewer.innerHTML = ""
+    syncRunOutputView()
   }
   renderProjectSelect(dom.projectSelect, state.repos, state.selectedRepoId)
   await loadSelectedRepoState(true, true)
@@ -522,6 +551,7 @@ function applyLiveRunStateChange(repoId, meta) {
   const isLive = meta.status === "running" || meta.status === "waiting_input"
   state.inspectedRunMeta = meta
   renderRunDetailMeta(getRunDetailElements(), meta, isLive)
+  syncRunOutputView()
 
   const badgeStatusMap = {
     running: "RUNNING",
@@ -559,10 +589,12 @@ async function attachRunStream(repoId, runMeta) {
   state.selectedRunId = runMeta.run_id
   state.inspectedRunMeta = runMeta
   state.rawLogBuffer = ""
+  state.showFullLog = false
   dom.runEmptyState.classList.add("hidden")
   renderRunHistory(dom.runHistoryList, state.runs, state.selectedRunId, handleSelectRun)
   renderRunDetailMeta(getRunDetailElements(), runMeta, true)
   dom.runLogViewer.textContent = "Waiting for agent output..."
+  syncRunOutputView()
   syncInteractivePromptUI()
 
   let startOffset = 0
@@ -580,6 +612,7 @@ async function attachRunStream(repoId, runMeta) {
     }
     const isStillLive = detail.metadata.status === "running" || detail.metadata.status === "waiting_input"
     renderRunDetailMeta(getRunDetailElements(), detail.metadata, isStillLive)
+    syncRunOutputView()
     syncInteractivePromptUI()
     if (!isStillLive) {
       if (!state.rawLogBuffer) {
@@ -629,7 +662,9 @@ async function attachRunStream(repoId, runMeta) {
       }
       state.eventSource = null
       state.inspectedRunMeta = finalMeta
+      state.showFullLog = false
       renderRunDetailMeta(getRunDetailElements(), finalMeta, false)
+      syncRunOutputView()
       await Promise.all([loadRepos(), loadSelectedRepoState(false)])
       if (state.repoDetail && state.repoDetail.active_run && state.repoDetail.active_run.run_id !== finalMeta.run_id) {
         attachRunStream(repoId, state.repoDetail.active_run)
@@ -658,6 +693,7 @@ async function handleSelectRun(runMeta, switchView = true) {
   }
   state.selectedRunId = runMeta.run_id
   state.inspectedRunMeta = runMeta
+  state.showFullLog = false
   if (switchView) {
     setActiveView("run")
   }
@@ -676,7 +712,10 @@ async function handleSelectRun(runMeta, switchView = true) {
     renderRunDetailMeta(getRunDetailElements(), detail.metadata, false)
     state.rawLogBuffer = detail.log_content || ""
     renderLogViewer(dom.runLogViewer, state.rawLogBuffer)
-    dom.runLogViewer.scrollTop = dom.runLogViewer.scrollHeight
+    syncRunOutputView()
+    if (!dom.runLogViewer.classList.contains("hidden")) {
+      dom.runLogViewer.scrollTop = dom.runLogViewer.scrollHeight
+    }
     syncInteractivePromptUI()
   } catch (error) {
     showToast(error.message, true)
@@ -712,26 +751,6 @@ async function handleSelectLineAndRun(relPath, lineNumber) {
   try {
     await setArrowApi(state.selectedRepoId, relPath, lineNumber)
     await handleQueueOrRun("run_current", { target_file: relPath })
-  } catch (error) {
-    showToast(error.message, true)
-  }
-}
-
-async function handleMoveArrowForward() {
-  if (!state.selectedRepoId) {
-    return
-  }
-  try {
-    const result = await advanceArrowApi(state.selectedRepoId, state.selectedPromptFile, false)
-    state.tappedLineNumber = null
-    await Promise.all([loadRepos(), loadSelectedRepoState(false)])
-    if (result.action === "file_completed") {
-      showToast(`Marked COMPLETE: ${result.completed_file}`)
-    } else if (result.action === "no_prompt_files") {
-      showToast("No prompt files found.", true)
-    } else {
-      showToast(`Arrow at ${result.active_file}:${result.current_line}`)
-    }
   } catch (error) {
     showToast(error.message, true)
   }
@@ -837,7 +856,6 @@ async function handleStopRun() {
   if (!state.selectedRepoId) {
     return
   }
-  dom.stopRunBtn.disabled = true
   dom.killRunBtn.disabled = true
   try {
     await stopRunApi(state.selectedRepoId, true)
@@ -847,7 +865,6 @@ async function handleStopRun() {
   } catch (error) {
     showToast(error.message, true)
   } finally {
-    dom.stopRunBtn.disabled = false
     dom.killRunBtn.disabled = false
   }
 }
@@ -1005,12 +1022,9 @@ function bindEvents() {
   dom.runnerSelect.addEventListener("change", () => {
     populateModelsForRunner(dom.runnerSelect.value)
   })
-  dom.moveForwardBtn.addEventListener("click", handleMoveArrowForward)
-  dom.runCurrentBtn.addEventListener("click", () => handleQueueOrRun("run_current"))
   dom.advanceRunBtn.addEventListener("click", () => handleQueueOrRun("advance_and_run"))
   dom.viewJobsBtn.addEventListener("click", () => setActiveView("jobs"))
   dom.backToJobsBtn.addEventListener("click", () => setActiveView("jobs"))
-  dom.stopRunBtn.addEventListener("click", handleStopRun)
   dom.feedbackForm.addEventListener("submit", handleFeedbackSubmit)
   dom.resumeQueueBtn.addEventListener("click", handleResumeQueue)
   dom.clearQueueBtn.addEventListener("click", handleClearQueue)
@@ -1021,6 +1035,10 @@ function bindEvents() {
   })
   dom.refreshRunsBtn.addEventListener("click", async () => {
     await refreshCurrentRunView()
+  })
+  dom.toggleFullLogBtn.addEventListener("click", () => {
+    state.showFullLog = !state.showFullLog
+    syncRunOutputView()
   })
   dom.refreshJobsBtn.addEventListener("click", async () => {
     await loadSelectedRepoState(false)

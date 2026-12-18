@@ -366,10 +366,17 @@ def test_simplified_top_dropdown_ui_and_no_auto_usage_polling(tmp_path):
     for element_id in (
         "project-select",
         "view-select",
+        "view-jobs-btn",
+        "controls-panel",
+        "run-launch-controls",
+        "advance-run-btn",
         "prompt-file-path",
         "markdown-file-select",
         "queue-panel",
         "run-detail-usage",
+        "run-output-toolbar",
+        "run-final-output",
+        "toggle-full-log-btn",
         "agent-prompt-summary",
         "agent-prompt-hint",
     ):
@@ -378,12 +385,24 @@ def test_simplified_top_dropdown_ui_and_no_auto_usage_polling(tmp_path):
     assert 'id="usage-bar"' not in html
     assert 'id="refresh-usage-btn"' not in html
     assert 'class="tab-bar"' not in html
+    assert 'id="move-forward-btn"' not in html
+    assert 'id="run-current-btn"' not in html
+    assert 'id="selected-repo-name"' not in html
+    assert 'id="selected-repo-path"' not in html
+    assert html.index('id="view-jobs-btn"') < html.index('id="usage-nav-btn"')
+    assert html.index('id="view-jobs-btn"') < html.index('class="top-nav-grid"')
+    controls_grid_start = html.index('class="controls-grid"')
+    controls_grid_end = html.index('</form>', controls_grid_start)
+    assert controls_grid_start < html.index('id="advance-run-btn"') < html.index('id="feedback-form"') < controls_grid_end
 
     app_code, _app_headers, app_bytes = _asgi_raw_request(app, "GET", "/static/app.js")
     assert app_code == 200
     app_text = app_bytes.decode("utf-8")
     assert "fetchUsage" not in app_text
     assert "queueJobApi" in app_text
+    assert 'dom.runLaunchControls.classList.toggle("hidden", isRunning)' in app_text
+    assert "Queue Next" not in app_text
+    assert "Queue Current" not in app_text
 
     static_dir = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "src", "maestro", "static")
