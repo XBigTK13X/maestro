@@ -371,3 +371,116 @@ def test_extract_final_output_block_across_runners():
     )
     assert completed.returncode == 0, completed.stderr
     assert "FINAL_OUTPUT_EXTRACT_OK" in completed.stdout
+
+
+def test_interactive_js_preserves_full_agy_tool_output_without_truncation():
+    static_dir = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "maestro", "static")
+    )
+    with open(os.path.join(static_dir, "render.js"), "r", encoding="utf-8") as handle:
+        render_source = handle.read()
+    with open(os.path.join(static_dir, "interactive.js"), "r", encoding="utf-8") as handle:
+        interactive_source = handle.read()
+
+    long_command = "python3 -c '" + ("x = 1; " * 40) + "print(\"FINAL_CMD_MARKER\")'"
+    long_output = "\n".join(
+        [
+            "Command exited with code 0.",
+            "Line one " + ("alpha " * 30),
+            "Line two " + ("beta " * 30),
+            "FINAL_OUTPUT_MARKER",
+        ]
+    )
+    long_error = "Failure detail: " + ("stack frame " * 35) + "FINAL_ERROR_MARKER"
+    events = [
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "tool_info": {
+                    "name": "run_command",
+                    "parameters": {"CommandLine": long_command},
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "duration_seconds": 1.2,
+                "tool_info": {
+                    "name": "run_command",
+                    "parameters": {"CommandLine": long_command},
+                    "output": long_output,
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "ERROR",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "error": long_error,
+                "tool_info": {"name": "run_command"},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "update_steps",
+                "tool_info": {
+                    "name": "update_steps",
+                    "parameters": {
+                        "steps": [
+                            {"title": "Inspect logs", "status": "done"},
+                            {"title": "Remove truncation", "status": "in_progress"},
+                        ]
+                    },
+                },
+            },
+        },
+    ]
+    raw_stream = "\n".join(json.dumps(item) for item in events) + "\n"
+
+    node_script = (
+        "const renderSource = " + json.dumps(render_source) + ";\n"
+        "const interactiveSource = " + json.dumps(interactive_source) + ";\n"
+        "const rawStream = " + json.dumps(raw_stream) + ";\n"
+        "const strippedInteractive = interactiveSource.replace(/^import .*$/gm, '');\n"
+        "const combined = renderSource.replace(/^export /gm, '') + '\\n' + strippedInteractive.replace(/^export /gm, '');\n"
+        "const fakeDocument = {\n"
+        "  createDocumentFragment() { return { children: [], appendChild(node) { this.children.push(node) } } },\n"
+        "  createElement(tag) { return { tag, className: '', textContent: '' } },\n"
+        "};\n"
+        "const loader = new Function('document', combined + '\\nreturn { renderLogViewer };');\n"
+        "const api = loader(fakeDocument);\n"
+        "const container = { innerHTML: '', textContent: '', children: [], appendChild(frag) { this.children.push(...frag.children) } };\n"
+        "api.renderLogViewer(container, rawStream);\n"
+        "const combinedText = container.children.map((node) => node.textContent).join('');\n"
+        "if (!combinedText.includes('FINAL_CMD_MARKER')) throw new Error('command input was truncated');\n"
+        "if (!combinedText.includes('FINAL_OUTPUT_MARKER')) throw new Error('tool output was truncated');\n"
+        "if (!combinedText.includes('FINAL_ERROR_MARKER')) throw new Error('tool error was truncated');\n"
+        "if (combinedText.includes('...')) throw new Error('unexpected ellipsis truncation: ' + combinedText);\n"
+        "if (!combinedText.includes('[done] Inspect logs | [in_progress] Remove truncation')) throw new Error('bad update_steps format: ' + combinedText);\n"
+        "if (combinedText.includes('[object Object]')) throw new Error('object Object leaked into log');\n"
+        "console.log('FULL_LOG_NO_TRUNCATE_OK');\n"
+    )
+    completed = subprocess.run(
+        ["node", "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "FULL_LOG_NO_TRUNCATE_OK" in completed.stdout

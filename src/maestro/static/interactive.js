@@ -185,17 +185,50 @@ export function renderInteractivePromptCard(elements, promptContext, isSubmittin
   }
 }
 
-function truncateText(text, maxLength = 180) {
-  const cleaned = String(text || "").replace(/\s+/g, " ").trim()
-  if (cleaned.length <= maxLength) {
-    return cleaned
+function formatFullText(text) {
+  return String(text || "").replace(/\r\n/g, "\n").trim()
+}
+
+function formatToolOutput(outputText, durationPart = "") {
+  const normalized = formatFullText(outputText)
+  if (!normalized.includes("\n")) {
+    return `  -> ${normalized}${durationPart}`
   }
-  return `${cleaned.slice(0, maxLength - 3)}...`
+  const indented = normalized
+    .split("\n")
+    .map((lineText, lineIndex) => (lineIndex === 0 ? `  -> ${lineText}` : `     ${lineText}`))
+    .join("\n")
+  return `${indented}${durationPart}`
+}
+
+function formatFallbackValue(value) {
+  if (value === null || value === undefined) {
+    return ""
+  }
+  if (typeof value === "string") {
+    return formatFullText(value)
+  }
+  if (Array.isArray(value) || typeof value === "object") {
+    try {
+      return JSON.stringify(value)
+    } catch (_err) {
+      return String(value)
+    }
+  }
+  return String(value)
 }
 
 function summarizeToolInput(toolName, inputObj) {
   if (!inputObj || typeof inputObj !== "object") {
     return ""
+  }
+  if (Array.isArray(inputObj.steps) && inputObj.steps.length > 0) {
+    const formattedSteps = inputObj.steps
+      .filter((stepItem) => stepItem && typeof stepItem === "object")
+      .map((stepItem) => `[${stepItem.status || "pending"}] ${stepItem.title || ""}`.trim())
+    if (formattedSteps.length > 0) {
+      return formattedSteps.join(" | ")
+    }
   }
   const preferredKeys = [
     "toolSummary",
@@ -219,7 +252,7 @@ function summarizeToolInput(toolName, inputObj) {
   ]
   for (const key of preferredKeys) {
     if (typeof inputObj[key] === "string" && inputObj[key].trim()) {
-      return truncateText(inputObj[key], 160)
+      return formatFullText(inputObj[key])
     }
   }
   if (typeof inputObj.pattern === "string") {
@@ -233,7 +266,7 @@ function summarizeToolInput(toolName, inputObj) {
     return ""
   }
   const firstKey = keys[0]
-  return `${firstKey}=${truncateText(String(inputObj[firstKey]), 100)}`
+  return `${firstKey}=${formatFallbackValue(inputObj[firstKey])}`
 }
 
 function extractToolResultText(content) {
@@ -247,7 +280,7 @@ function extractToolResultText(content) {
         parts.push(block.text)
       }
     }
-    return parts.join(" ")
+    return parts.join("\n")
   }
   return ""
 }
@@ -286,13 +319,13 @@ function formatAgyStreamEvent(parsed) {
         const errVal = step.error || toolInfo.error
         if (errVal) {
           return [{
-            text: `[tool error] ${toolName}: ${truncateText(String(errVal), 240)}`,
+            text: `[tool error] ${toolName}: ${formatFullText(errVal)}`,
             kind: "error",
           }]
         }
         if (typeof toolInfo.output === "string" && toolInfo.output.trim()) {
           return [{
-            text: `  -> ${truncateText(toolInfo.output, 160)}${durationPart}`,
+            text: formatToolOutput(toolInfo.output, durationPart),
             kind: "meta",
           }]
         }
@@ -304,7 +337,7 @@ function formatAgyStreamEvent(parsed) {
       if (stepState === "ERROR" || stepState === "FAILED" || stepState === "CANCELLED") {
         const errVal = step.error || toolInfo.error || stepState
         return [{
-          text: `[tool ${stepState.toLowerCase()}] ${toolName}: ${truncateText(String(errVal), 240)}`,
+          text: `[tool ${stepState.toLowerCase()}] ${toolName}: ${formatFullText(errVal)}`,
           kind: "error",
         }]
       }
@@ -437,12 +470,12 @@ export function formatStreamJsonLine(lineText) {
       const rawText = extractToolResultText(block.content)
       if (block.is_error) {
         entries.push({
-          text: `[tool error] ${truncateText(rawText || "command failed", 240)}`,
+          text: `[tool error] ${formatFullText(rawText || "command failed")}`,
           kind: "error",
         })
       } else if (rawText.trim()) {
         entries.push({
-          text: `  -> ${truncateText(rawText, 140)}`,
+          text: formatToolOutput(rawText),
           kind: "meta",
         })
       }
@@ -508,12 +541,12 @@ export function formatStreamJsonLine(lineText) {
     }]
     if (state.status === "error" || state.error) {
       entries.push({
-        text: `[tool error] ${toolName}: ${truncateText(String(state.error || "command failed"), 240)}`,
+        text: `[tool error] ${toolName}: ${formatFullText(state.error || "command failed")}`,
         kind: "error",
       })
     } else if (typeof state.output === "string" && state.output.trim()) {
       entries.push({
-        text: `  -> ${truncateText(state.output, 140)}`,
+        text: formatToolOutput(state.output),
         kind: "meta",
       })
     }

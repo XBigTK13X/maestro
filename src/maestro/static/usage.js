@@ -1,4 +1,5 @@
 import { fetchUsage } from "/static/api.js"
+import { buildHomeUrl, getProjectFromSearch } from "/static/project_url.js"
 
 const BASE_PERIODS = ["Window", "Weekly"]
 const ALL_PERIODS = ["Window", "Weekly", "Monthly"]
@@ -98,6 +99,18 @@ export function renderUsageTable(headEl, bodyEl, report) {
 }
 
 if (typeof document !== "undefined") {
+  const activeProject = getProjectFromSearch(window.location.search)
+  if (activeProject) {
+    const homeHref = buildHomeUrl(activeProject)
+    const backBtn = document.getElementById("back-to-maestro-btn")
+    if (backBtn) {
+      backBtn.href = homeHref
+    }
+    const brandLink = document.querySelector(".brand-link")
+    if (brandLink) {
+      brandLink.href = homeHref
+    }
+  }
   const dom = {
     refreshBtn: document.getElementById("refresh-usage-btn"),
     checkedAt: document.getElementById("usage-checked-at"),

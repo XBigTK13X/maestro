@@ -391,6 +391,8 @@ def test_simplified_top_dropdown_ui_and_no_auto_usage_polling(tmp_path):
     assert 'id="selected-repo-path"' not in html
     assert html.index('id="view-jobs-btn"') < html.index('id="usage-nav-btn"')
     assert html.index('id="view-jobs-btn"') < html.index('class="top-nav-grid"')
+    assert html.index('id="run-output-section"') < html.index('id="run-detail-git"')
+    assert html.index('id="run-final-output"') < html.index('id="run-detail-git"')
     controls_grid_start = html.index('class="controls-grid"')
     controls_grid_end = html.index('</form>', controls_grid_start)
     assert controls_grid_start < html.index('id="advance-run-btn"') < html.index('id="feedback-form"') < controls_grid_end
@@ -966,4 +968,82 @@ def test_navigating_to_prompts_or_markdown_reads_latest_from_disk(tmp_path):
     app_text = app_bytes.decode("utf-8")
     assert "refreshRepoFilesFromDisk" in app_text
     assert 'nextView === "prompts" || nextView === "markdown"' in app_text
+
+
+def test_url_project_tracking_and_runner_defaults(tmp_path):
+    repo_dir = os.path.join(str(tmp_path), "url-repo")
+    os.makedirs(repo_dir)
+    config = MaestroConfig(
+        state_dir=os.path.join(str(tmp_path), "state"),
+        projects=ProjectsConfig(
+            paths=[
+                ProjectConfig(
+                    path=repo_dir,
+                    default_runner="codex",
+                    default_model="gpt-6.3-astra",
+                )
+            ]
+        ),
+    )
+    app = create_app(config=config, hydrate_env=False, run_manager=RunManager(config))
+
+    asset_code, _asset_headers, asset_bytes = _asgi_raw_request(app, "GET", "/static/project_url.js")
+    assert asset_code == 200
+    project_url_source = asset_bytes.decode("utf-8")
+
+    app_code, _app_headers, app_bytes = _asgi_raw_request(app, "GET", "/static/app.js")
+    assert app_code == 200
+    app_text = app_bytes.decode("utf-8")
+    assert "getProjectFromSearch" in app_text
+    assert "resolveSelectedProject" in app_text
+    assert "resolveProjectRunnerDefaults" in app_text
+    assert 'window.addEventListener("popstate"' in app_text
+    assert "window.history.pushState" in app_text
+    assert "window.history.replaceState" in app_text
+
+    usage_code, _usage_headers, usage_bytes = _asgi_raw_request(app, "GET", "/static/usage.js")
+    assert usage_code == 200
+    usage_text = usage_bytes.decode("utf-8")
+    assert "getProjectFromSearch" in usage_text
+    assert "buildHomeUrl" in usage_text
+
+    node_script = (
+        "const source = " + json.dumps(project_url_source) + ";\n"
+        "const stripped = source.replace(/^export /gm, '');\n"
+        "const loader = new Function(stripped + '\\nreturn { getProjectFromSearch, buildProjectUrl, buildUsageUrl, buildHomeUrl, resolveSelectedProject, resolveProjectRunnerDefaults };');\n"
+        "const api = loader();\n"
+        "if (api.getProjectFromSearch('?project=tlc-portal') !== 'tlc-portal') throw new Error('bad search parse');\n"
+        "if (api.getProjectFromSearch('?other=1') !== null) throw new Error('expected null when missing');\n"
+        "if (api.getProjectFromSearch('?project=   ') !== null) throw new Error('expected null when blank');\n"
+        "if (api.buildProjectUrl('http://localhost:8420/?foo=bar#top', 'watt-web') !== '/?foo=bar&project=watt-web#top') throw new Error('bad buildProjectUrl');\n"
+        "if (api.buildProjectUrl('http://localhost:8420/?project=watt-web', null) !== '/') throw new Error('bad buildProjectUrl remove');\n"
+        "if (api.buildUsageUrl('tlc-portal') !== '/usage?project=tlc-portal') throw new Error('bad buildUsageUrl');\n"
+        "if (api.buildHomeUrl('tlc-portal') !== '/?project=tlc-portal') throw new Error('bad buildHomeUrl');\n"
+        "const repos = [{ slug: 'frolicfolk', default_runner: 'codex', default_model: 'gpt-6.3-astra' }, { slug: 'tlc-portal', default_runner: 'claude', default_model: 'claude-sonnet-5-5' }];\n"
+        "if (api.resolveSelectedProject(repos, { urlProject: 'tlc-portal', currentProject: 'frolicfolk', savedProject: 'frolicfolk' }) !== 'tlc-portal') throw new Error('url must win over saved');\n"
+        "if (api.resolveSelectedProject(repos, { urlProject: 'missing', currentProject: null, savedProject: 'tlc-portal' }) !== 'tlc-portal') throw new Error('fallback to saved failed');\n"
+        "if (api.resolveSelectedProject(repos, { urlProject: 'missing', currentProject: null, savedProject: 'also-missing' }) !== 'frolicfolk') throw new Error('fallback to first failed');\n"
+        "if (api.resolveSelectedProject([], { urlProject: 'tlc-portal' }) !== null) throw new Error('empty repos should return null');\n"
+        "const runners = [\n"
+        "  { name: 'agy', models: ['gemini-4-neon-medium', 'claude-opus-5-5-medium'], default_model: 'gemini-4-neon-medium' },\n"
+        "  { name: 'claude', models: ['claude-sonnet-5-5', 'claude-opus-5-5'], default_model: 'claude-sonnet-5-5' },\n"
+        "  { name: 'codex', models: ['gpt-6.3-astra'], default_model: 'gpt-6.3-astra' },\n"
+        "];\n"
+        "const claudeDefaults = api.resolveProjectRunnerDefaults(repos[1], runners);\n"
+        "if (claudeDefaults.runnerName !== 'claude' || claudeDefaults.modelName !== 'claude-sonnet-5-5') throw new Error('bad project defaults');\n"
+        "const fallbackDefaults = api.resolveProjectRunnerDefaults({ slug: 'x', default_runner: 'unknown', default_model: 'nope' }, runners);\n"
+        "if (fallbackDefaults.runnerName !== 'agy' || fallbackDefaults.modelName !== 'gemini-4-neon-medium') throw new Error('bad fallback defaults');\n"
+        "const runnerModelFallback = api.resolveProjectRunnerDefaults({ slug: 'y', default_runner: 'claude', default_model: 'invalid-model' }, runners);\n"
+        "if (runnerModelFallback.runnerName !== 'claude' || runnerModelFallback.modelName !== 'claude-sonnet-5-5') throw new Error('bad runner model fallback');\n"
+        "console.log('PROJECT_URL_JS_OK');\n"
+    )
+    completed = subprocess.run(
+        ["node", "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "PROJECT_URL_JS_OK" in completed.stdout
+
 

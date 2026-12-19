@@ -24,6 +24,13 @@ import {
   resolveInteractiveRunContext,
 } from "/static/interactive.js"
 import {
+  buildProjectUrl,
+  buildUsageUrl,
+  getProjectFromSearch,
+  resolveProjectRunnerDefaults,
+  resolveSelectedProject,
+} from "/static/project_url.js"
+import {
   badgeClassForStatus,
   renderMarkdownViewer,
   renderProjectSelect,
@@ -45,7 +52,7 @@ function loadSavedView() {
 const state = {
   runners: [],
   repos: [],
-  selectedRepoId: localStorage.getItem(PROJECT_STORAGE_KEY) || null,
+  selectedRepoId: getProjectFromSearch(window.location.search) || localStorage.getItem(PROJECT_STORAGE_KEY) || null,
   repoDetail: null,
   selectedPromptFile: null,
   selectedMarkdownFile: null,
@@ -62,6 +69,7 @@ const state = {
 
 const dom = {
   reloadConfigBtn: document.getElementById("reload-config-btn"),
+  usageNavBtn: document.getElementById("usage-nav-btn"),
   refreshAllBtn: document.getElementById("refresh-all-btn"),
   selectedRepoStatus: document.getElementById("selected-repo-status"),
   projectSelect: document.getElementById("project-select"),
@@ -405,10 +413,34 @@ function renderWorkspaceFiles() {
   }
 }
 
+function syncProjectUrl(repoId, historyMode = "replace") {
+  if (historyMode === "none") {
+    return
+  }
+  const nextUrl = buildProjectUrl(window.location.href, repoId)
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  if (nextUrl === currentUrl) {
+    return
+  }
+  if (historyMode === "push") {
+    window.history.pushState({ repoId }, "", nextUrl)
+  } else {
+    window.history.replaceState({ repoId }, "", nextUrl)
+  }
+}
+
+function syncUsageNavLink(repoId) {
+  if (dom.usageNavBtn) {
+    dom.usageNavBtn.href = buildUsageUrl(repoId)
+  }
+}
+
 async function loadRepos() {
   state.repos = await fetchRepos()
   if (state.repos.length === 0) {
     state.selectedRepoId = null
+    syncProjectUrl(null, "replace")
+    syncUsageNavLink(null)
     dom.emptyProjectState.classList.remove("hidden")
     dom.workspace.classList.add("hidden")
     dom.viewJobsBtn.classList.add("hidden")
@@ -417,27 +449,28 @@ async function loadRepos() {
   }
   dom.emptyProjectState.classList.add("hidden")
   dom.viewJobsBtn.classList.remove("hidden")
-  if (!state.selectedRepoId || !state.repos.some((item) => item.slug === state.selectedRepoId)) {
-    state.selectedRepoId = state.repos[0].slug
-  }
+  state.selectedRepoId = resolveSelectedProject(state.repos, {
+    urlProject: getProjectFromSearch(window.location.search),
+    currentProject: state.selectedRepoId,
+    savedProject: localStorage.getItem(PROJECT_STORAGE_KEY),
+  })
   localStorage.setItem(PROJECT_STORAGE_KEY, state.selectedRepoId)
+  syncProjectUrl(state.selectedRepoId, "replace")
+  syncUsageNavLink(state.selectedRepoId)
   renderProjectSelect(dom.projectSelect, state.repos, state.selectedRepoId)
 }
 
 function applyProjectRunnerDefaults(repo) {
-  if (!repo || state.runners.length === 0) {
+  const resolved = resolveProjectRunnerDefaults(repo, state.runners)
+  if (!resolved.runnerName) {
     return
   }
-  const preferredRunner = repo.default_runner
-    && state.runners.some((item) => item.name === repo.default_runner)
-    ? repo.default_runner
-    : state.runners[0].name
-  dom.runnerSelect.value = preferredRunner
-  populateModelsForRunner(preferredRunner)
-  if (repo.default_model) {
+  dom.runnerSelect.value = resolved.runnerName
+  populateModelsForRunner(resolved.runnerName)
+  if (resolved.modelName !== null && resolved.modelName !== undefined) {
     const modelOptions = Array.from(dom.modelSelect.options)
-    if (modelOptions.some((opt) => opt.value === repo.default_model)) {
-      dom.modelSelect.value = repo.default_model
+    if (modelOptions.some((opt) => opt.value === resolved.modelName)) {
+      dom.modelSelect.value = resolved.modelName
     }
   }
 }
@@ -511,7 +544,7 @@ async function refreshRepoFilesFromDisk() {
   }
 }
 
-async function selectRepo(repoId) {
+async function selectRepo(repoId, historyMode = "push") {
   if (!repoId) {
     return
   }
@@ -519,6 +552,8 @@ async function selectRepo(repoId) {
     closeStream()
     state.selectedRepoId = repoId
     localStorage.setItem(PROJECT_STORAGE_KEY, repoId)
+    syncProjectUrl(repoId, historyMode)
+    syncUsageNavLink(repoId)
     state.selectedPromptFile = null
     state.selectedMarkdownFile = null
     state.tappedLineNumber = null
@@ -530,6 +565,13 @@ async function selectRepo(repoId) {
     dom.runEmptyState.classList.remove("hidden")
     dom.runLogViewer.innerHTML = ""
     syncRunOutputView()
+  } else {
+    syncProjectUrl(repoId, historyMode === "push" ? "replace" : historyMode)
+    syncUsageNavLink(repoId)
+  }
+  const repoSummary = state.repos.find((item) => item.slug === state.selectedRepoId)
+  if (repoSummary) {
+    applyProjectRunnerDefaults(repoSummary)
   }
   renderProjectSelect(dom.projectSelect, state.repos, state.selectedRepoId)
   await loadSelectedRepoState(true, true)
@@ -980,6 +1022,10 @@ async function handleReloadConfig() {
     state.tappedLineNumber = null
     await Promise.all([loadRunners(), loadRepos()])
     if (state.selectedRepoId) {
+      const selectedRepoSummary = state.repos.find((item) => item.slug === state.selectedRepoId)
+      if (selectedRepoSummary) {
+        applyProjectRunnerDefaults(selectedRepoSummary)
+      }
       await loadSelectedRepoState(false, true)
     }
     showToast(`Reloaded config (${result.repo_count} projects)`)
@@ -993,6 +1039,21 @@ async function handleReloadConfig() {
 function bindEvents() {
   window.addEventListener("beforeunload", closeStream)
   window.addEventListener("pagehide", closeStream)
+  window.addEventListener("popstate", () => {
+    if (state.repos.length === 0) {
+      return
+    }
+    const urlProject = getProjectFromSearch(window.location.search)
+    const nextRepoId = resolveSelectedProject(state.repos, {
+      urlProject,
+      currentProject: state.selectedRepoId,
+      savedProject: localStorage.getItem(PROJECT_STORAGE_KEY),
+    })
+    if (nextRepoId && nextRepoId !== state.selectedRepoId) {
+      const mode = urlProject === nextRepoId ? "none" : "replace"
+      selectRepo(nextRepoId, mode)
+    }
+  })
   dom.reloadConfigBtn.addEventListener("click", handleReloadConfig)
   dom.refreshAllBtn.addEventListener("click", async () => {
     await loadRepos()
@@ -1000,7 +1061,7 @@ function bindEvents() {
     showToast("Refreshed")
   })
   dom.projectSelect.addEventListener("change", () => {
-    selectRepo(dom.projectSelect.value)
+    selectRepo(dom.projectSelect.value, "push")
   })
   dom.viewSelect.addEventListener("change", async () => {
     const nextView = dom.viewSelect.value
@@ -1051,6 +1112,10 @@ async function init() {
   try {
     await Promise.all([loadRunners(), loadRepos()])
     if (state.selectedRepoId) {
+      const selectedRepoSummary = state.repos.find((item) => item.slug === state.selectedRepoId)
+      if (selectedRepoSummary) {
+        applyProjectRunnerDefaults(selectedRepoSummary)
+      }
       await loadSelectedRepoState(true, true)
     }
   } catch (error) {
