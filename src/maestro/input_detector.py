@@ -44,6 +44,9 @@ _EXPLICIT_CLARIFICATION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_WRAPPER_CHARS = " \t\"'`*_])"
+_LIST_ITEM_PATTERN = re.compile(r"^(?:[-*+•]\s+|\d+[.)]\s+|\[[ xX]\]\s+)")
+_HEADING_PATTERN = re.compile(r"^(?:#{1,6}\s+.*|\*\*[^*].*\*\*.*|__[^_].*__.*|.*:)$")
+_CLAUDE_MAX_QUESTION_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -391,6 +394,50 @@ def _extract_permission_denials(output_text: str) -> list[str]:
     return denied_tools
 
 
+def _claude_result_succeeded(output_text: str) -> bool:
+    succeeded = False
+    for raw_line in output_text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped.startswith("{") or not stripped.endswith("}"):
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and parsed.get("type") == "result":
+            succeeded = parsed.get("subtype") == "success" and not parsed.get("is_error")
+    return succeeded
+
+
+def _preceding_non_empty_line(message: str, paragraph_line_count: int) -> str | None:
+    seen = 0
+    for raw_line in reversed(message.splitlines()):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        seen += 1
+        if seen > paragraph_line_count:
+            return stripped
+    return None
+
+
+def _is_standalone_claude_question(final_message: str, trailing_paragraph: list[str]) -> bool:
+    # Claude often closes a finished report with lists of open questions or
+    # follow-ups. Only treat a question as blocking when it stands alone as a
+    # single short paragraph, not inside a list or under a heading.
+    if len(trailing_paragraph) != 1:
+        return False
+    line = trailing_paragraph[0]
+    if len(line) > _CLAUDE_MAX_QUESTION_CHARS:
+        return False
+    if _LIST_ITEM_PATTERN.match(line):
+        return False
+    preceding = _preceding_non_empty_line(final_message, 1)
+    if preceding is not None and _HEADING_PATTERN.match(preceding):
+        return False
+    return _ends_with_question_mark(line)
+
+
 def detect_post_exit_needs_input(
     output_text: str,
     runner_name: str | None = None,
@@ -420,6 +467,16 @@ def detect_post_exit_needs_input(
     paragraph_text = "\n".join(trailing_paragraph[-4:])
 
     if _GENERIC_SIGNOFF_PATTERN.search(trailing_line):
+        return PostExitDetection(needs_input=False, session_id=session_id)
+
+    if runner_name == "claude" and _claude_result_succeeded(output_text):
+        if _is_standalone_claude_question(final_message, trailing_paragraph):
+            return PostExitDetection(
+                needs_input=True,
+                pending_prompt=trailing_line,
+                session_id=session_id,
+                reason="direct_question",
+            )
         return PostExitDetection(needs_input=False, session_id=session_id)
 
     if _ends_with_question_mark(trailing_line):

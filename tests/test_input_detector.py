@@ -261,3 +261,60 @@ def test_post_exit_detection_flags_claude_permission_denials():
     assert refused_detected.needs_input is True
     assert refused_detected.reason == "permission_denied"
     assert "11 refused tool call(s)" in (refused_detected.pending_prompt or "")
+
+
+def _claude_result_stream(result_text: str, subtype: str = "success") -> str:
+    return "\n".join(
+        [
+            json.dumps({"type": "system", "subtype": "init", "session_id": "claude-sess-7"}),
+            json.dumps(
+                {
+                    "type": "result",
+                    "subtype": subtype,
+                    "session_id": "claude-sess-7",
+                    "result": result_text,
+                }
+            ),
+        ]
+    )
+
+
+def test_post_exit_claude_ignores_trailing_list_of_open_questions():
+    report = (
+        "I wrote the spec and checked off the task.\n\n"
+        "**Checks:** validation passed.\n\n"
+        "**Open questions for your walkthrough** (none blocks the next task)\n"
+        "1. Do the two lines really play over each other?\n"
+        "2. Is the character really absent until the greeting starts?\n"
+        "3. Does the talking animation loop when a line runs longer than it does?"
+    )
+    detected = detect_post_exit_needs_input(_claude_result_stream(report), runner_name="claude")
+    assert detected.needs_input is False
+    assert detected.session_id == "claude-sess-7"
+
+    bulleted = "Done.\n\nThings to verify:\n- Does the cache expire?\n- Is the log rotated?"
+    assert detect_post_exit_needs_input(_claude_result_stream(bulleted), runner_name="claude").needs_input is False
+
+
+def test_post_exit_claude_ignores_question_under_heading_or_long_paragraph():
+    under_heading = "Finished the migration.\n\n## Open question\n\nShould the legacy table be archived later?"
+    assert detect_post_exit_needs_input(_claude_result_stream(under_heading), runner_name="claude").needs_input is False
+
+    multi_line = "All tests pass.\nOne thing I noticed is odd.\nIs that intended?"
+    assert detect_post_exit_needs_input(_claude_result_stream(multi_line), runner_name="claude").needs_input is False
+
+    long_question = "Wrapped up. " + ("x " * 200) + "ok?"
+    assert detect_post_exit_needs_input(_claude_result_stream(long_question), runner_name="claude").needs_input is False
+
+
+def test_post_exit_claude_flags_standalone_question():
+    report = "I found two config formats and compared them.\n\nWhich one should I keep, YAML or TOML?"
+    detected = detect_post_exit_needs_input(_claude_result_stream(report), runner_name="claude")
+    assert detected.needs_input is True
+    assert detected.reason == "direct_question"
+    assert detected.pending_prompt == "Which one should I keep, YAML or TOML?"
+
+
+def test_post_exit_list_questions_still_flagged_for_other_runners():
+    report = "Done.\n\nOpen questions:\n1. Does the cache expire?"
+    assert detect_post_exit_needs_input(report, runner_name="codex").needs_input is True
