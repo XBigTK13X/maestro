@@ -14,7 +14,7 @@ from maestro.diagnostics import diagnose_run_outcome
 from maestro.history import get_run_detail, list_runs
 from maestro.main import create_app
 from maestro.runner import RunManager
-from maestro.usage import LimitInfo, ServiceUsage, UsageReport
+from maestro.usage import ApiBalance, BalanceEntry, LimitInfo, ServiceUsage, UsageReport
 
 
 def _asgi_raw_request(
@@ -268,6 +268,102 @@ def test_per_job_usage_before_after_and_delta(tmp_path):
     assert "[maestro] usage spent: agy (Gemini): Window 12% -> 15.5% (+3.5%)" in detail.log_content
 
 
+def test_per_job_deepseek_balance_before_after_and_delta(tmp_path):
+    repo_dir = os.path.join(str(tmp_path), "deepseek-repo")
+    os.makedirs(repo_dir)
+    with open(os.path.join(repo_dir, "prompts.txt"), "w", encoding="utf-8") as handle:
+        handle.write("-> Refactor parser\n")
+
+    script_bin = _write_script(
+        os.path.join(str(tmp_path), "bin"),
+        "fake-opencode",
+        "print('Done deepseek work', flush=True)\n",
+    )
+
+    snapshots = [
+        UsageReport(
+            checked_at="2026-12-21T18:00:00+00:00",
+            balances=[
+                ApiBalance(
+                    name="deepseek",
+                    available=True,
+                    summary="$10.00",
+                    infos=[
+                        BalanceEntry(
+                            currency="USD",
+                            total="10.00",
+                            granted="0.00",
+                            topped_up="10.00",
+                        )
+                    ],
+                )
+            ],
+        ),
+        UsageReport(
+            checked_at="2026-12-21T18:02:00+00:00",
+            balances=[
+                ApiBalance(
+                    name="deepseek",
+                    available=True,
+                    summary="$9.85",
+                    infos=[
+                        BalanceEntry(
+                            currency="USD",
+                            total="9.85",
+                            granted="0.00",
+                            topped_up="9.85",
+                        )
+                    ],
+                )
+            ],
+        ),
+    ]
+    recorded_calls: list[tuple[list[str], bool]] = []
+
+    def fake_usage_collector(tools=None, binaries=None, cwd=None, include_balances=False) -> UsageReport:
+        recorded_calls.append((list(tools or []), include_balances))
+        return snapshots.pop(0)
+
+    config = MaestroConfig(
+        state_dir=os.path.join(str(tmp_path), "state"),
+        projects=ProjectsConfig(
+            paths=[ProjectConfig(path=repo_dir, prompt_file="prompts.txt")]
+        ),
+        runners={"opencode": RunnerConfig(binary=script_bin, models=["deepseek/deepseek-chat"])},
+    )
+    run_manager = RunManager(config, track_usage=True, usage_collector=fake_usage_collector)
+    app = create_app(config=config, hydrate_env=False, run_manager=run_manager)
+
+    start_code, start_body = _asgi_json(
+        app,
+        "POST",
+        "/api/repos/deepseek-repo/queue",
+        {"mode": "run_current", "runner": "opencode", "model": "deepseek/deepseek-chat"},
+    )
+    assert start_code == 200
+    run_id = start_body["run"]["run_id"]
+    finished = run_manager.wait_for_run("deepseek-repo", timeout_seconds=5.0)
+    assert finished is not None
+    assert recorded_calls == [([], True), ([], True)]
+    assert finished.usage is not None
+    assert finished.usage.delta == []
+    assert len(finished.usage.balance_delta) == 1
+    balance_entry = finished.usage.balance_delta[0]
+    assert balance_entry.service == "deepseek"
+    assert balance_entry.currency == "USD"
+    assert balance_entry.before_total == 10.0
+    assert balance_entry.after_total == 9.85
+    assert balance_entry.spent == 0.15
+    assert balance_entry.before_summary == "$10.00"
+    assert balance_entry.after_summary == "$9.85"
+
+    detail = get_run_detail(config.repo_state_dir("deepseek-repo"), run_id)
+    assert detail is not None
+    assert "[maestro] usage before: deepseek: $10.00" in detail.log_content
+    assert "[maestro] usage after: deepseek: $9.85" in detail.log_content
+    assert "[maestro] usage spent: deepseek: $10.00 -> $9.85 (-$0.15)" in detail.log_content
+
+
 def test_job_queue_runs_sequentially_and_pauses_on_failure(tmp_path):
     repo_dir = os.path.join(str(tmp_path), "queue-repo")
     os.makedirs(repo_dir)
@@ -427,6 +523,10 @@ def test_simplified_top_dropdown_ui_and_no_auto_usage_polling(tmp_path):
         "if (!noActCtx || noActCtx.mode !== 'NO_ACTION' || noActCtx.replyTransport !== 'feedback') throw new Error('bad no-action context');\n"
         "const summary = api.formatJobUsageSummary({ delta: [{ service: 'agy (Gemini)', periods: [{ period: 'Window', before_used: 10, after_used: 12.5, spent: 2.5 }] }] });\n"
         "if (!summary.includes('Window 10% -> 12.5% (+2.5%)')) throw new Error('bad usage summary');\n"
+        "const balanceSummary = api.formatJobUsageSummary({ balance_delta: [{ service: 'deepseek', currency: 'USD', before_total: 10, after_total: 9.85, spent: 0.15, before_summary: '$10.00', after_summary: '$9.85' }] });\n"
+        "if (balanceSummary !== 'deepseek: $10.00 -> $9.85 (-$0.15)') throw new Error('bad balance usage summary: ' + balanceSummary);\n"
+        "const compactBalance = api.formatCompactUsageSpent({ balance_delta: [{ service: 'deepseek', currency: 'USD', spent: 0.15 }] });\n"
+        "if (compactBalance !== 'deepseek -$0.15') throw new Error('bad compact balance spent: ' + compactBalance);\n"
         "const toolLines = api.formatStreamJsonLine(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Checking files' }, { type: 'tool_use', name: 'Bash', input: { command: 'pytest -q' } }] } }));\n"
         "if (!toolLines || toolLines.length !== 2 || toolLines[0].text !== 'Checking files' || toolLines[1].text !== '[tool] Bash: pytest -q') throw new Error('bad stream json assistant formatting');\n"
         "const plainLine = api.formatStreamJsonLine('plain codex output');\n"

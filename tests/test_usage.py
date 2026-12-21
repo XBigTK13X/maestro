@@ -1,6 +1,11 @@
 from datetime import datetime
+import io
 import json
+import os
+import sqlite3
 import subprocess
+
+import pytest
 
 from maestro.usage import (
     Limit,
@@ -14,6 +19,14 @@ from maestro.usage import (
     plain_text,
     reset_time,
     resolve_claude_cwd,
+)
+from maestro.usage_balances import (
+    ApiBalance,
+    BalanceEntry,
+    collect_deepseek_balance,
+    fetch_deepseek_balance,
+    format_balance,
+    load_deepseek_key,
 )
 
 
@@ -271,3 +284,212 @@ def test_resolve_claude_cwd_prefers_trusted_directory(tmp_path):
 
     assert resolve_claude_cwd(str(untrusted_dir), claude_config_path=str(config_file)) == str(trusted_dir)
     assert resolve_claude_cwd(str(trusted_dir), claude_config_path=str(config_file)) == str(trusted_dir)
+
+
+def test_load_deepseek_key_prefers_opencode_db_then_auth_then_env(tmp_path):
+    db_file = os.path.join(str(tmp_path), "opencode.db")
+    auth_file = os.path.join(str(tmp_path), "auth.json")
+
+    connection = sqlite3.connect(db_file)
+    try:
+        connection.execute(
+            "CREATE TABLE credential ("
+            "integration_id TEXT, active INTEGER, time_updated INTEGER, value TEXT"
+            ")"
+        )
+        connection.execute(
+            "INSERT INTO credential VALUES (?, ?, ?, ?)",
+            ("deepseek", 1, 100, json.dumps({"key": "older-db-key"})),
+        )
+        connection.execute(
+            "INSERT INTO credential VALUES (?, ?, ?, ?)",
+            ("deepseek", 1, 200, json.dumps({"key": "newest-db-key"})),
+        )
+        connection.execute(
+            "INSERT INTO credential VALUES (?, ?, ?, ?)",
+            ("deepseek", 0, 300, json.dumps({"key": "inactive-db-key"})),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with open(auth_file, "w", encoding="utf-8") as handle:
+        json.dump({"deepseek": {"key": "auth-json-key"}}, handle)
+
+    assert (
+        load_deepseek_key(
+            db_path=db_file,
+            auth_path=auth_file,
+            env={"DEEPSEEK_API_KEY": "env-key"},
+        )
+        == "newest-db-key"
+    )
+
+    missing_db = os.path.join(str(tmp_path), "missing.db")
+    assert (
+        load_deepseek_key(
+            db_path=missing_db,
+            auth_path=auth_file,
+            env={"DEEPSEEK_API_KEY": "env-key"},
+        )
+        == "auth-json-key"
+    )
+
+    missing_auth = os.path.join(str(tmp_path), "missing.json")
+    assert (
+        load_deepseek_key(
+            db_path=missing_db,
+            auth_path=missing_auth,
+            env={"DEEPSEEK_API_KEY": "env-key"},
+        )
+        == "env-key"
+    )
+
+    with pytest.raises(RuntimeError, match="DeepSeek API key not found"):
+        load_deepseek_key(db_path=missing_db, auth_path=missing_auth, env={})
+
+
+def test_format_balance_matches_agent_script():
+    assert format_balance(True, []) == "$0.00"
+    assert format_balance(False, []) == "Unavailable"
+    assert (
+        format_balance(
+            True,
+            [
+                BalanceEntry(
+                    currency="USD",
+                    total="12.50",
+                    granted="2.50",
+                    topped_up="10.00",
+                )
+            ],
+        )
+        == "$12.50 ($10.00 topped up, $2.50 granted)"
+    )
+    assert (
+        format_balance(
+            True,
+            [
+                BalanceEntry(
+                    currency="CNY",
+                    total="5.00",
+                    granted="5.00",
+                    topped_up="0.00",
+                )
+            ],
+        )
+        == "5.00 CNY (granted)"
+    )
+    assert (
+        format_balance(
+            False,
+            [
+                BalanceEntry(
+                    currency="USD",
+                    total="0.00",
+                    granted="0.00",
+                    topped_up="0.00",
+                )
+            ],
+        )
+        == "$0.00 (unavailable)"
+    )
+
+
+def test_fetch_deepseek_balance_queries_api_and_parses_response(tmp_path, monkeypatch):
+    auth_file = os.path.join(str(tmp_path), "auth.json")
+    with open(auth_file, "w", encoding="utf-8") as handle:
+        json.dump({"deepseek": {"key": "sk-test-key"}}, handle)
+
+    captured_request: dict[str, object] = {}
+
+    class FakeResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    def fake_urlopen(request, timeout=15):
+        captured_request["url"] = request.full_url
+        captured_request["auth"] = request.get_header("Authorization")
+        captured_request["accept"] = request.get_header("Accept")
+        captured_request["timeout"] = timeout
+        payload = json.dumps(
+            {
+                "is_available": True,
+                "balance_infos": [
+                    {
+                        "currency": "USD",
+                        "total_balance": "9.75",
+                        "granted_balance": "1.25",
+                        "topped_up_balance": "8.50",
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        return FakeResponse(payload)
+
+    monkeypatch.setattr("maestro.usage_balances.urllib.request.urlopen", fake_urlopen)
+
+    balance = fetch_deepseek_balance(
+        db_path=os.path.join(str(tmp_path), "missing.db"),
+        auth_path=auth_file,
+        env={},
+    )
+    assert captured_request["url"] == "https://api.deepseek.com/user/balance"
+    assert captured_request["auth"] == "Bearer sk-test-key"
+    assert captured_request["accept"] == "application/json"
+    assert balance.name == "deepseek"
+    assert balance.available is True
+    assert balance.error is None
+    assert balance.summary == "$9.75 ($8.50 topped up, $1.25 granted)"
+    assert len(balance.infos) == 1
+    assert balance.infos[0].total == "9.75"
+
+
+def test_collect_deepseek_balance_returns_error_entry_when_missing(tmp_path):
+    balance = collect_deepseek_balance(
+        db_path=os.path.join(str(tmp_path), "missing.db"),
+        auth_path=os.path.join(str(tmp_path), "missing.json"),
+        env={},
+    )
+    assert balance.name == "deepseek"
+    assert balance.available is False
+    assert balance.summary == "N/A"
+    assert balance.error == "DeepSeek API key not found in opencode credentials"
+
+
+def test_collect_usage_includes_balances_when_requested(monkeypatch):
+    def fake_fetch_usage(tool, binary=None, cwd=None):
+        return {
+            tool: {
+                "Window": Limit(used=15.0, reset="Dec 14 13:00"),
+                "Weekly": Limit(used=25.0, reset="Dec 20 00:00"),
+            }
+        }
+
+    def fake_collect_deepseek():
+        return ApiBalance(
+            name="deepseek",
+            available=True,
+            summary="$10.00",
+            error=None,
+            infos=[
+                BalanceEntry(
+                    currency="USD",
+                    total="10.00",
+                    granted="0.00",
+                    topped_up="10.00",
+                )
+            ],
+        )
+
+    monkeypatch.setattr("maestro.usage.fetch_usage", fake_fetch_usage)
+    monkeypatch.setattr("maestro.usage.collect_deepseek_balance", fake_collect_deepseek)
+
+    report = collect_usage(tools=["opencode"], include_balances=True)
+    assert len(report.services) == 1
+    assert len(report.balances) == 1
+    assert report.balances[0].name == "deepseek"
+    assert report.balances[0].summary == "$10.00"

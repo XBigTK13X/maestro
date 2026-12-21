@@ -71,6 +71,7 @@ from maestro.usage_delta import (
     compute_job_usage,
     format_usage_delta_log_line,
     format_usage_log_line,
+    is_opencode_deepseek_model,
 )
 
 
@@ -294,13 +295,25 @@ class RunManager:
         self._queue = JobQueueStore()
         self._shutting_down = threading.Event()
 
-    def _capture_runner_usage(self, runner_name: str, repo_path: str) -> UsageReport | None:
+    def _capture_runner_usage(
+        self,
+        runner_name: str,
+        repo_path: str,
+        model: str | None = None,
+    ) -> UsageReport | None:
         if not self._track_usage:
             return None
         runner_config = self._config.runners.get(runner_name)
         if runner_config is None:
             return None
         try:
+            if is_opencode_deepseek_model(runner_name, model):
+                return self._usage_collector(
+                    tools=[],
+                    binaries={},
+                    cwd=repo_path,
+                    include_balances=True,
+                )
             return self._usage_collector(
                 tools=[runner_name],
                 binaries={runner_name: runner_config.binary},
@@ -799,6 +812,7 @@ class RunManager:
         usage_before = self._capture_runner_usage(
             active_run.metadata.runner,
             active_run.repo.path,
+            model=active_run.metadata.model,
         )
         if usage_before is None:
             return
@@ -1034,6 +1048,7 @@ class RunManager:
                 usage_after = self._capture_runner_usage(
                     active_run.metadata.runner,
                     active_run.repo.path,
+                    model=active_run.metadata.model,
                 )
             final_usage = compute_job_usage(
                 active_run.usage_before,

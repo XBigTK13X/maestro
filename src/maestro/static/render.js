@@ -35,12 +35,32 @@ export function formatTimestamp(isoString) {
   })
 }
 
+function formatCurrencyDelta(amount, currency) {
+  let formatted = Number(amount).toFixed(4).replace(/0+$/, "")
+  if (formatted.endsWith(".")) {
+    formatted += "00"
+  } else {
+    const decimalPart = formatted.split(".")[1] || ""
+    if (decimalPart.length === 1) {
+      formatted += "0"
+    }
+  }
+  if (currency && String(currency).toUpperCase() === "USD") {
+    return `$${formatted}`
+  }
+  if (currency) {
+    return `${formatted} ${currency}`
+  }
+  return formatted
+}
+
 export function formatJobUsageSummary(usage) {
-  if (!usage || !Array.isArray(usage.delta) || usage.delta.length === 0) {
+  if (!usage) {
     return ""
   }
   const serviceChunks = []
-  for (const serviceItem of usage.delta) {
+  const deltaList = Array.isArray(usage.delta) ? usage.delta : []
+  for (const serviceItem of deltaList) {
     if (!serviceItem || !Array.isArray(serviceItem.periods)) {
       continue
     }
@@ -63,15 +83,34 @@ export function formatJobUsageSummary(usage) {
       serviceChunks.push(`${serviceItem.service}: ${periodParts.join(" | ")}`)
     }
   }
+  const balanceList = Array.isArray(usage.balance_delta) ? usage.balance_delta : []
+  for (const balanceItem of balanceList) {
+    if (!balanceItem || !balanceItem.service) {
+      continue
+    }
+    if (balanceItem.before_summary && balanceItem.after_summary) {
+      if (balanceItem.spent !== null && balanceItem.spent !== undefined) {
+        const spentText = formatCurrencyDelta(balanceItem.spent, balanceItem.currency)
+        serviceChunks.push(`${balanceItem.service}: ${balanceItem.before_summary} -> ${balanceItem.after_summary} (-${spentText})`)
+      } else {
+        serviceChunks.push(`${balanceItem.service}: ${balanceItem.before_summary} -> ${balanceItem.after_summary} (topped up)`)
+      }
+    } else if (balanceItem.before_summary) {
+      serviceChunks.push(`${balanceItem.service}: ${balanceItem.before_summary} (start)`)
+    } else if (balanceItem.after_summary) {
+      serviceChunks.push(`${balanceItem.service}: ${balanceItem.after_summary} (end)`)
+    }
+  }
   return serviceChunks.join("\n")
 }
 
 export function formatCompactUsageSpent(usage) {
-  if (!usage || !Array.isArray(usage.delta) || usage.delta.length === 0) {
+  if (!usage) {
     return ""
   }
   const parts = []
-  for (const serviceItem of usage.delta) {
+  const deltaList = Array.isArray(usage.delta) ? usage.delta : []
+  for (const serviceItem of deltaList) {
     if (!serviceItem || !Array.isArray(serviceItem.periods)) {
       continue
     }
@@ -79,6 +118,16 @@ export function formatCompactUsageSpent(usage) {
       if (periodItem.spent !== null && periodItem.spent !== undefined) {
         parts.push(`${periodItem.period} +${periodItem.spent}%`)
       }
+    }
+  }
+  const balanceList = Array.isArray(usage.balance_delta) ? usage.balance_delta : []
+  for (const balanceItem of balanceList) {
+    if (!balanceItem || !balanceItem.service) {
+      continue
+    }
+    if (balanceItem.spent !== null && balanceItem.spent !== undefined) {
+      const spentText = formatCurrencyDelta(balanceItem.spent, balanceItem.currency)
+      parts.push(`${balanceItem.service} -${spentText}`)
     }
   }
   return parts.join(" | ")

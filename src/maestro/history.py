@@ -36,10 +36,21 @@ class ServiceUsageDelta(BaseModel):
     periods: list[PeriodUsageDelta] = Field(default_factory=list)
 
 
+class BalanceUsageDelta(BaseModel):
+    service: str
+    currency: str | None = None
+    before_total: float | None = None
+    after_total: float | None = None
+    spent: float | None = None
+    before_summary: str | None = None
+    after_summary: str | None = None
+
+
 class JobUsage(BaseModel):
     before: dict[str, Any] | None = None
     after: dict[str, Any] | None = None
     delta: list[ServiceUsageDelta] = Field(default_factory=list)
+    balance_delta: list[BalanceUsageDelta] = Field(default_factory=list)
 
 
 class RunMetadata(BaseModel):

@@ -2,8 +2,62 @@ from __future__ import annotations
 
 from typing import Any
 
-from maestro.history import JobUsage, PeriodUsageDelta, ServiceUsageDelta
+from maestro.history import BalanceUsageDelta, JobUsage, PeriodUsageDelta, ServiceUsageDelta
 from maestro.usage import PERIODS, UsageReport
+from maestro.usage_balances import format_currency
+
+
+def is_opencode_deepseek_model(runner_name: str, model: str | None) -> bool:
+    return runner_name.strip().lower() == "opencode" and bool(
+        model and model.strip().lower().startswith("deepseek/")
+    )
+
+
+def _format_currency_amount(amount: float, currency: str | None) -> str:
+    formatted = f"{amount:.4f}".rstrip("0")
+    if formatted.endswith("."):
+        formatted += "00"
+    elif len(formatted.split(".")[1]) == 1:
+        formatted += "0"
+    if currency and currency.upper() == "USD":
+        return f"${formatted}"
+    if currency:
+        return f"{formatted} {currency}"
+    return formatted
+
+
+def _extract_balance_entries(payload: dict[str, Any] | None) -> dict[tuple[str, str], tuple[float | None, str]]:
+    extracted: dict[tuple[str, str], tuple[float | None, str]] = {}
+    if not payload:
+        return extracted
+    for balance in payload.get("balances") or []:
+        if not isinstance(balance, dict):
+            continue
+        if balance.get("error"):
+            continue
+        service_name = str(balance.get("name", "")).strip()
+        if not service_name:
+            continue
+        infos = balance.get("infos") or []
+        if isinstance(infos, list) and infos:
+            for info in infos:
+                if not isinstance(info, dict):
+                    continue
+                currency = str(info.get("currency", "")).strip()
+                raw_total = str(info.get("total", "")).strip()
+                if not raw_total:
+                    continue
+                try:
+                    numeric_total: float | None = float(raw_total)
+                except ValueError:
+                    numeric_total = None
+                display = format_currency(raw_total, currency) if currency else raw_total
+                extracted[(service_name, currency)] = (numeric_total, display)
+        else:
+            summary = str(balance.get("summary", "")).strip()
+            if summary and summary != "N/A":
+                extracted[(service_name, "")] = (None, summary)
+    return extracted
 
 
 def _filter_services_for_model(
@@ -100,10 +154,42 @@ def compute_job_usage(
         if period_deltas:
             deltas.append(ServiceUsageDelta(service=service_name, periods=period_deltas))
 
+    balance_deltas: list[BalanceUsageDelta] = []
+    before_balances = _extract_balance_entries(before_payload)
+    after_balances = _extract_balance_entries(after_payload)
+    ordered_balance_keys: list[tuple[str, str]] = []
+    for key in list(before_balances.keys()) + list(after_balances.keys()):
+        if key not in ordered_balance_keys:
+            ordered_balance_keys.append(key)
+
+    for service_name, currency in ordered_balance_keys:
+        before_entry = before_balances.get((service_name, currency))
+        after_entry = after_balances.get((service_name, currency))
+        before_total = before_entry[0] if before_entry is not None else None
+        before_summary = before_entry[1] if before_entry is not None else None
+        after_total = after_entry[0] if after_entry is not None else None
+        after_summary = after_entry[1] if after_entry is not None else None
+        spent_balance: float | None = None
+        if before_total is not None and after_total is not None:
+            raw_balance_diff = round(before_total - after_total, 4)
+            spent_balance = raw_balance_diff if raw_balance_diff >= 0 else None
+        balance_deltas.append(
+            BalanceUsageDelta(
+                service=service_name,
+                currency=currency or None,
+                before_total=round(before_total, 4) if before_total is not None else None,
+                after_total=round(after_total, 4) if after_total is not None else None,
+                spent=spent_balance,
+                before_summary=before_summary,
+                after_summary=after_summary,
+            )
+        )
+
     return JobUsage(
         before=before_payload,
         after=after_payload,
         delta=deltas,
+        balance_delta=balance_deltas,
     )
 
 
@@ -134,13 +220,22 @@ def format_usage_log_line(
                 period_chunks.append(f"{period} {used:g}%")
         if period_chunks:
             parts.append(f"{name}: {', '.join(period_chunks)}")
+    for balance in serialized.get("balances") or []:
+        if not isinstance(balance, dict):
+            continue
+        if balance.get("error"):
+            continue
+        name = str(balance.get("name", "")).strip()
+        summary = str(balance.get("summary", "")).strip()
+        if name and summary and summary != "N/A":
+            parts.append(f"{name}: {summary}")
     if not parts:
         return None
     return f"[maestro] usage {label}: {' | '.join(parts)}\n"
 
 
 def format_usage_delta_log_line(job_usage: JobUsage | None) -> str | None:
-    if job_usage is None or not job_usage.delta:
+    if job_usage is None or (not job_usage.delta and not job_usage.balance_delta):
         return None
     parts: list[str] = []
     for service_delta in job_usage.delta:
@@ -157,6 +252,19 @@ def format_usage_delta_log_line(job_usage: JobUsage | None) -> str | None:
                     )
         if period_chunks:
             parts.append(f"{service_delta.service}: {', '.join(period_chunks)}")
+    for balance_item in job_usage.balance_delta:
+        if balance_item.before_summary and balance_item.after_summary:
+            if balance_item.spent is not None:
+                spent_label = _format_currency_amount(balance_item.spent, balance_item.currency)
+                parts.append(
+                    f"{balance_item.service}: {balance_item.before_summary} -> "
+                    f"{balance_item.after_summary} (-{spent_label})"
+                )
+            else:
+                parts.append(
+                    f"{balance_item.service}: {balance_item.before_summary} -> "
+                    f"{balance_item.after_summary} (topped up)"
+                )
     if not parts:
         return None
     return f"[maestro] usage spent: {' | '.join(parts)}\n"

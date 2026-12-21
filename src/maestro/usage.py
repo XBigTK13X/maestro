@@ -17,6 +17,8 @@ from typing import Any, Iterable, Mapping
 
 from pydantic import BaseModel, Field
 
+from maestro.usage_balances import ApiBalance, BalanceEntry, collect_deepseek_balance
+
 
 DEFAULT_USAGE_TOOLS = ("agy", "claude", "codex", "opencode")
 PERIODS = ("Window", "Weekly", "Monthly")
@@ -65,6 +67,7 @@ class UsageReport(BaseModel):
     checked_at: str
     warning_percent: int = WARNING_PERCENT
     services: list[ServiceUsage] = Field(default_factory=list)
+    balances: list[ApiBalance] = Field(default_factory=list)
 
 
 def reset_time(content: str, now: datetime) -> str:
@@ -701,26 +704,34 @@ def collect_usage(
     tools: Iterable[str] | None = None,
     binaries: Mapping[str, str] | None = None,
     cwd: str | None = None,
+    include_balances: bool = False,
 ) -> UsageReport:
     tool_list = list(DEFAULT_USAGE_TOOLS if tools is None else tools)
     binary_map = dict(binaries or {})
     raw_results: dict[str, dict[str, dict[str, Limit | None]]] = {}
     errors: dict[str, str] = {}
+    balances: list[ApiBalance] = []
 
-    if tool_list:
-        with ThreadPoolExecutor(max_workers=len(tool_list)) as pool:
-            pending = {
-                pool.submit(fetch_usage, tool, binary_map.get(tool), cwd): tool
+    worker_count = len(tool_list) + (1 if include_balances else 0)
+    if worker_count > 0:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            pending: dict[Any, tuple[str, str]] = {
+                pool.submit(fetch_usage, tool, binary_map.get(tool), cwd): ("tool", tool)
                 for tool in tool_list
             }
+            if include_balances:
+                pending[pool.submit(collect_deepseek_balance)] = ("balance", "deepseek")
             for future in as_completed(pending):
-                tool = pending[future]
+                kind, target = pending[future]
+                if kind == "balance":
+                    balances.append(future.result())
+                    continue
                 try:
                     rows = future.result()
                 except (OSError, subprocess.SubprocessError) as error:
-                    errors[tool] = str(error)
+                    errors[target] = str(error)
                     rows = {}
-                raw_results[tool] = rows or {tool: {}}
+                raw_results[target] = rows or {target: {}}
 
     services: list[ServiceUsage] = []
     for tool in tool_list:
@@ -733,4 +744,5 @@ def collect_usage(
         checked_at=checked_at,
         warning_percent=WARNING_PERCENT,
         services=services,
+        balances=balances,
     )

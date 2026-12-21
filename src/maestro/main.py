@@ -185,14 +185,23 @@ def create_app(
     def api_usage(tools: str | None = Query(default=None)) -> UsageReport:
         configured_runners = app.state.config.runners
         if tools:
-            requested_tools = [item.strip() for item in tools.split(",") if item.strip()]
+            raw_requested = [item.strip() for item in tools.split(",") if item.strip()]
+            include_balances = "deepseek" in raw_requested or "opencode" in raw_requested
+            requested_tools = [
+                item for item in raw_requested if item != "deepseek" or item in configured_runners
+            ]
         else:
             requested_tools = list(configured_runners.keys())
+            include_balances = True
         binaries = {
             name: runner_cfg.binary
             for name, runner_cfg in configured_runners.items()
         }
-        return collect_usage(tools=requested_tools, binaries=binaries)
+        return collect_usage(
+            tools=requested_tools,
+            binaries=binaries,
+            include_balances=include_balances,
+        )
 
     return app
 

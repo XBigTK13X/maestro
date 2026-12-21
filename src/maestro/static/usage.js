@@ -98,6 +98,92 @@ export function renderUsageTable(headEl, bodyEl, report) {
   }
 }
 
+export function formatCurrency(amount, currency) {
+  if (String(currency || "").toUpperCase() === "USD") {
+    return `$${amount}`
+  }
+  return `${amount} ${currency}`
+}
+
+export function formatBalance(balance) {
+  if (!balance) {
+    return "N/A"
+  }
+  if (typeof balance.summary === "string" && balance.summary.length > 0) {
+    return balance.summary
+  }
+  const infos = balance.infos || []
+  if (infos.length === 0) {
+    return balance.available ? "$0.00" : "Unavailable"
+  }
+  const parts = []
+  for (const info of infos) {
+    let text = formatCurrency(info.total, info.currency)
+    const granted = Number.parseFloat(info.granted)
+    const toppedUp = Number.parseFloat(info.topped_up)
+    const hasGranted = !Number.isNaN(granted) && granted > 0
+    const hasToppedUp = !Number.isNaN(toppedUp) && toppedUp > 0
+    if (hasGranted && hasToppedUp) {
+      text += ` (${formatCurrency(info.topped_up, info.currency)} topped up, ${formatCurrency(info.granted, info.currency)} granted)`
+    } else if (hasGranted) {
+      text += " (granted)"
+    }
+    parts.push(text)
+  }
+  let summary = parts.join(", ")
+  if (!balance.available) {
+    summary += " (unavailable)"
+  }
+  return summary
+}
+
+export function renderBalanceTable(headEl, bodyEl, report) {
+  const balances = (report && report.balances) || []
+
+  headEl.innerHTML = ""
+  bodyEl.innerHTML = ""
+
+  const headerRow = document.createElement("tr")
+  const serviceHeading = document.createElement("th")
+  serviceHeading.textContent = "Service"
+  headerRow.appendChild(serviceHeading)
+
+  const balanceHeading = document.createElement("th")
+  balanceHeading.textContent = "Balance"
+  headerRow.appendChild(balanceHeading)
+  headEl.appendChild(headerRow)
+
+  for (let rowIndex = 0; rowIndex < balances.length; rowIndex += 1) {
+    const balance = balances[rowIndex]
+    const tableRow = document.createElement("tr")
+    tableRow.className = `usage-row-${rowIndex % 4}`
+
+    const nameCell = document.createElement("td")
+    const nameText = document.createElement("div")
+    nameText.textContent = balance.name || "unknown"
+    nameCell.appendChild(nameText)
+
+    if (balance.error) {
+      const errorLine = document.createElement("div")
+      errorLine.className = "usage-service-error"
+      errorLine.textContent = balance.error
+      nameCell.appendChild(errorLine)
+    }
+    tableRow.appendChild(nameCell)
+
+    const balanceCell = document.createElement("td")
+    balanceCell.textContent = formatBalance(balance)
+    if (balance.error) {
+      balanceCell.classList.add("usage-na")
+    } else if (!balance.available) {
+      balanceCell.classList.add("usage-warning")
+    }
+    tableRow.appendChild(balanceCell)
+
+    bodyEl.appendChild(tableRow)
+  }
+}
+
 if (typeof document !== "undefined") {
   const activeProject = getProjectFromSearch(window.location.search)
   if (activeProject) {
@@ -120,6 +206,9 @@ if (typeof document !== "undefined") {
     tableWrap: document.getElementById("usage-table-wrap"),
     tableHead: document.getElementById("usage-table-head"),
     tableBody: document.getElementById("usage-table-body"),
+    balancePanel: document.getElementById("api-balance-panel"),
+    balanceHead: document.getElementById("api-balance-table-head"),
+    balanceBody: document.getElementById("api-balance-table-body"),
     toast: document.getElementById("usage-toast"),
   }
 
@@ -157,7 +246,19 @@ if (typeof document !== "undefined") {
       dom.loading.classList.add("hidden")
       dom.tableWrap.classList.remove("hidden")
 
-      const unavailableCount = (report.services || []).filter((service) => !service.available).length
+      const balances = report.balances || []
+      if (dom.balancePanel && dom.balanceHead && dom.balanceBody) {
+        renderBalanceTable(dom.balanceHead, dom.balanceBody, report)
+        if (balances.length > 0) {
+          dom.balancePanel.classList.remove("hidden")
+        } else {
+          dom.balancePanel.classList.add("hidden")
+        }
+      }
+
+      const unavailableServices = (report.services || []).filter((service) => !service.available).length
+      const unavailableBalances = balances.filter((balance) => !balance.available).length
+      const unavailableCount = unavailableServices + unavailableBalances
       if (unavailableCount > 0) {
         dom.statusBadge.textContent = `${unavailableCount} UNAVAILABLE`
         dom.statusBadge.className = "badge badge-waiting-input"

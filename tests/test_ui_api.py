@@ -130,8 +130,10 @@ def test_static_frontend_and_runners_endpoint(tmp_path):
     assert "text/html" in usage_headers.get("content-type", "")
     decoded_usage_html = usage_body.decode("utf-8")
     assert "Usage and estimated resets" in decoded_usage_html
+    assert "API balance" in decoded_usage_html
     assert "/static/usage.js" in decoded_usage_html
     assert 'id="usage-table"' in decoded_usage_html
+    assert 'id="api-balance-table"' in decoded_usage_html
 
     for asset_path in (
         "/static/styles.css",

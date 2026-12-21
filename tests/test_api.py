@@ -16,7 +16,7 @@ from maestro.config import MaestroConfig, ProjectsConfig, RunnerConfig, ServerCo
 from maestro.main import _MaestroUvicornServer, create_app
 from maestro.runner import RunManager
 from maestro.session_env import SessionEnvResult
-from maestro.usage import LimitInfo, ServiceUsage, UsageReport
+from maestro.usage import ApiBalance, BalanceEntry, LimitInfo, ServiceUsage, UsageReport
 
 
 def _asgi_get(app, path: str, query_string: str = "") -> tuple[int, dict]:
@@ -124,10 +124,10 @@ def test_health_endpoint_degraded_when_binary_or_session_env_missing(monkeypatch
 
 
 def test_usage_endpoint_uses_configured_runners_and_filters_tools(monkeypatch):
-    captured_args: list[tuple[list[str], dict[str, str]]] = []
+    captured_args: list[tuple[list[str], dict[str, str], bool]] = []
 
-    def fake_collect_usage(tools=None, binaries=None, cwd=None):
-        captured_args.append((list(tools or []), dict(binaries or {})))
+    def fake_collect_usage(tools=None, binaries=None, cwd=None, include_balances=False):
+        captured_args.append((list(tools or []), dict(binaries or {}), include_balances))
         return UsageReport(
             checked_at="2026-12-14T16:00:00+00:00",
             warning_percent=80,
@@ -141,6 +141,25 @@ def test_usage_endpoint_uses_configured_runners_and_filters_tools(monkeypatch):
                     },
                 )
             ],
+            balances=(
+                [
+                    ApiBalance(
+                        name="deepseek",
+                        available=True,
+                        summary="$5.00",
+                        infos=[
+                            BalanceEntry(
+                                currency="USD",
+                                total="5.00",
+                                granted="0.00",
+                                topped_up="5.00",
+                            )
+                        ],
+                    )
+                ]
+                if include_balances
+                else []
+            ),
         )
 
     monkeypatch.setattr("maestro.main.collect_usage", fake_collect_usage)
@@ -157,12 +176,23 @@ def test_usage_endpoint_uses_configured_runners_and_filters_tools(monkeypatch):
     status_code, payload = _asgi_get(app, "/api/usage")
     assert status_code == 200
     assert payload["services"][0]["name"] == "agy (Gemini)"
+    assert payload["balances"][0]["name"] == "deepseek"
+    assert payload["balances"][0]["summary"] == "$5.00"
     assert captured_args[0][0] == ["agy", "claude", "codex"]
     assert captured_args[0][1]["agy"] == "/usr/local/bin/agy"
+    assert captured_args[0][2] is True
 
-    filtered_code, _filtered_payload = _asgi_get(app, "/api/usage", query_string="tools=agy,codex")
+    filtered_code, filtered_payload = _asgi_get(app, "/api/usage", query_string="tools=agy,codex")
     assert filtered_code == 200
     assert captured_args[1][0] == ["agy", "codex"]
+    assert captured_args[1][2] is False
+    assert filtered_payload["balances"] == []
+
+    deepseek_code, deepseek_payload = _asgi_get(app, "/api/usage", query_string="tools=deepseek")
+    assert deepseek_code == 200
+    assert captured_args[2][0] == []
+    assert captured_args[2][2] is True
+    assert deepseek_payload["balances"][0]["name"] == "deepseek"
 
 
 def test_uvicorn_server_handle_exit_sets_shutdown_event_and_force_exit():
