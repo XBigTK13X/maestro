@@ -151,6 +151,13 @@
             <span id="run-stream-indicator" class="badge badge-muted">LOG</span>
           </div>
 
+          <div id="run-prompt-progress" class="prompt-progress hidden">
+            <div id="run-prompt-progress-track" class="prompt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="run-prompt-progress-fill" class="prompt-progress-fill"></div>
+            </div>
+            <span id="run-prompt-progress-label" class="prompt-progress-label mono">0/0 tasks</span>
+          </div>
+
           <div id="agent-prompt-card" class="agent-prompt-card hidden" role="region" aria-live="polite">
             <div class="agent-prompt-header">
               <div class="agent-prompt-title-group">
@@ -183,6 +190,16 @@
             <div id="run-final-output" class="final-output-viewer hidden"></div>
             <pre id="run-log-viewer" class="log-viewer"></pre>
           </div>
+          <form id="run-interrupt-form" class="run-interrupt-form hidden">
+            <div class="run-interrupt-header">
+              <span class="run-interrupt-label">Interrupt &amp; Send Prompt</span>
+              <span class="subtext mono">Stops current run and resumes same session</span>
+            </div>
+            <div class="run-interrupt-inline">
+              <input id="run-interrupt-input" class="input" type="text" autocomplete="off" placeholder="Interrupt agent and send a new prompt in this session...">
+              <button id="run-interrupt-btn" class="btn btn-warning" type="submit">Interrupt &amp; Send</button>
+            </div>
+          </form>
           <div id="run-detail-git" class="detail-box hidden"></div>
         </div>
       </section>

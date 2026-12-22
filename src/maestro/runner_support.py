@@ -72,9 +72,12 @@ def build_continuation_prompt(
     reply_text: str,
     prior_prompt: str | None = None,
     pending_prompt: str | None = None,
+    session_id: str | None = None,
 ) -> str:
     normalized_name = runner_name.strip().lower()
     if normalized_name in ("claude", "codex", "opencode"):
+        return reply_text
+    if normalized_name == "agy" and session_id and session_id.strip():
         return reply_text
     context_parts: list[str] = []
     if prior_prompt:
@@ -99,6 +102,10 @@ def build_runner_command(
 
     if normalized_name == "agy":
         command = [runner_config.binary, "-p", prompt]
+        if cleaned_session_id:
+            command.extend(["--resume", cleaned_session_id])
+        elif continue_session:
+            command.append("--continue")
         if effective_model:
             command.extend(["--model", effective_model])
         command.extend(runner_config.default_flags)

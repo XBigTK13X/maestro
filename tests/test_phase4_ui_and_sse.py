@@ -269,6 +269,10 @@ def test_phase4_static_assets_and_markup(tmp_path):
         "prompt-progress-track",
         "prompt-progress-fill",
         "prompt-progress-label",
+        "run-prompt-progress",
+        "run-prompt-progress-track",
+        "run-prompt-progress-fill",
+        "run-prompt-progress-label",
         "agent-prompt-card",
         "agent-prompt-text",
         "agent-prompt-quick-actions",
@@ -281,6 +285,7 @@ def test_phase4_static_assets_and_markup(tmp_path):
     ):
         assert f'id="{element_id}"' in html
     assert html.index('id="prompt-progress"') < html.index('id="prompt-lines"')
+    assert html.index('id="run-detail-meta"') < html.index('id="run-prompt-progress"') < html.index('id="run-output-section"')
 
     css_code, _css_headers, css_bytes = _asgi_raw_request(app, "GET", "/static/styles.css")
     assert css_code == 200
@@ -340,7 +345,7 @@ def test_frontend_javascript_syntax_and_logic():
         "const interactiveSource = " + json.dumps(interactive_source) + ";\n"
         "const strippedInteractive = interactiveSource.replace(/^import .*$/gm, '');\n"
         "const combined = renderSource.replace(/^export /gm, '') + '\\n' + strippedInteractive.replace(/^export /gm, '');\n"
-        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, computePromptProgress, isUserInputLogLine, resolveInteractiveRunContext };');\n"
+        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, computePromptProgress, resolveRunPromptFile, renderRunPromptProgress, isUserInputLogLine, resolveInteractiveRunContext };');\n"
         "const api = loader();\n"
         "if (api.badgeClassForStatus('WAITING_INPUT') !== 'badge badge-waiting-input') throw new Error('bad waiting badge');\n"
         "if (api.badgeClassForStatus('NEEDS_INPUT') !== 'badge badge-needs-input') throw new Error('bad needs badge');\n"
@@ -356,6 +361,34 @@ def test_frontend_javascript_syntax_and_logic():
         "if (pComplete.completed !== 5 || pComplete.total !== 5 || pComplete.percent !== 100) throw new Error('bad complete progress');\n"
         "const pEmpty = api.computePromptProgress({ status: 'PENDING', total_prompts: 0, remaining_prompts: 0 });\n"
         "if (pEmpty.completed !== 0 || pEmpty.total !== 0 || pEmpty.percent !== 0) throw new Error('bad empty progress');\n"
+        "function makeClassList(initial) {\n"
+        "  const items = new Set(initial);\n"
+        "  return {\n"
+        "    add: (name) => items.add(name),\n"
+        "    remove: (name) => items.delete(name),\n"
+        "    toggle: (name, force) => (force ? items.add(name) : items.delete(name)),\n"
+        "    contains: (name) => items.has(name),\n"
+        "  };\n"
+        "}\n"
+        "function makeProgressElements() {\n"
+        "  const attrs = {};\n"
+        "  return {\n"
+        "    progressEl: { classList: makeClassList(['prompt-progress', 'hidden']) },\n"
+        "    progressTrackEl: { setAttribute: (key, val) => { attrs[key] = val; }, getAttribute: (key) => attrs[key] },\n"
+        "    progressFillEl: { style: { width: '0%' } },\n"
+        "    progressLabelEl: { textContent: '' },\n"
+        "  };\n"
+        "}\n"
+        "const samplePromptFiles = [{ rel_path: 'prompts.txt', status: 'ACTIVE', total_prompts: 5, remaining_prompts: 2 }];\n"
+        "const runProgressEls = makeProgressElements();\n"
+        "const matched = api.renderRunPromptProgress(runProgressEls, samplePromptFiles, { mode: 'run_current', prompt_rel_path: 'prompts.txt', prompt_line: 3 });\n"
+        "if (!matched || runProgressEls.progressEl.classList.contains('hidden')) throw new Error('run progress should be visible for prompt-line job');\n"
+        "if (runProgressEls.progressFillEl.style.width !== '60%' || runProgressEls.progressTrackEl.getAttribute('aria-valuenow') !== '60') throw new Error('bad run progress width');\n"
+        "if (runProgressEls.progressLabelEl.textContent !== '3/5 tasks') throw new Error('bad run progress label');\n"
+        "const feedbackMatched = api.renderRunPromptProgress(runProgressEls, samplePromptFiles, { mode: 'feedback', prompt_rel_path: null, prompt_line: null });\n"
+        "if (feedbackMatched !== null || !runProgressEls.progressEl.classList.contains('hidden')) throw new Error('run progress should be hidden for feedback job');\n"
+        "const unmatched = api.renderRunPromptProgress(runProgressEls, samplePromptFiles, { mode: 'run_current', prompt_rel_path: 'other.txt', prompt_line: 1 });\n"
+        "if (unmatched !== null || !runProgressEls.progressEl.classList.contains('hidden')) throw new Error('run progress should be hidden when prompt file missing');\n"
         "if (!api.isUserInputLogLine('[2026-12-14T12:00:00Z] [USER INPUT] accept (y)')) throw new Error('missed user input line');\n"
         "if (api.isUserInputLogLine('normal output line')) throw new Error('false positive user input line');\n"
         "const waitCtx = api.resolveInteractiveRunContext({ status: 'WAITING_INPUT', active_run: { run_id: 'r1', status: 'waiting_input', pending_prompt: 'Proceed? [y/N]:', suggested_actions: ['accept', 'reject', 'enter'], runner: 'agy' }, last_run: null });\n"

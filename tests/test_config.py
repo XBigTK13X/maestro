@@ -26,6 +26,9 @@ def test_default_config_values():
     assert set(config.runners.keys()) == {"agy", "claude", "codex", "opencode"}
     assert config.runners["agy"].binary == "agy"
     assert config.runners["claude"].binary == "claude"
+    assert "--effort" in config.runners["claude"].default_flags
+    effort_idx = config.runners["claude"].default_flags.index("--effort")
+    assert config.runners["claude"].default_flags[effort_idx + 1] == "medium"
     assert "--permission-mode" in config.runners["claude"].default_flags
     perm_idx = config.runners["claude"].default_flags.index("--permission-mode")
     assert config.runners["claude"].default_flags[perm_idx + 1] == "auto"

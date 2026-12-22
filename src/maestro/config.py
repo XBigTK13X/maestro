@@ -127,6 +127,8 @@ def default_runners() -> dict[str, RunnerConfig]:
         "claude": RunnerConfig(
             binary="claude",
             default_flags=[
+                "--effort",
+                "medium",
                 "--permission-mode",
                 "auto",
                 "--output-format",

@@ -11,6 +11,28 @@ export function isUsageLogLine(lineText) {
   return String(lineText || "").startsWith(USAGE_LOG_MARKER)
 }
 
+export function canInterruptRun(repoDetail, inspectedRun) {
+  if (!repoDetail || !repoDetail.active_run || !inspectedRun) {
+    return false
+  }
+  const activeRun = repoDetail.active_run
+  if (activeRun.run_id !== inspectedRun.run_id) {
+    return false
+  }
+  return inspectedRun.status === "running" || inspectedRun.status === "waiting_input"
+}
+
+export function renderInterruptRunForm(elements, isVisible, isSubmitting = false) {
+  const { formEl, inputEl, submitBtn } = elements
+  if (!formEl) {
+    return
+  }
+  formEl.classList.toggle("hidden", !isVisible)
+  inputEl.disabled = !isVisible || isSubmitting
+  submitBtn.disabled = !isVisible || isSubmitting
+  submitBtn.textContent = isSubmitting ? "Interrupting..." : "Interrupt & Send"
+}
+
 export function resolveInteractiveRunContext(repoDetail, inspectedRun = null) {
   if (!repoDetail && !inspectedRun) {
     return null

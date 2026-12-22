@@ -147,6 +147,7 @@ class ActiveRun:
     master_fd: int | None = None
     done_event: threading.Event = field(default_factory=threading.Event)
     stop_requested: bool = False
+    interrupt_requested: bool = False
     monitor_thread: threading.Thread | None = None
     io_lock: threading.Lock = field(default_factory=threading.Lock)
     log_ends_with_newline: bool = True
@@ -1123,7 +1124,7 @@ class RunManager:
 
             if final_status == "completed":
                 self._start_next_queued_job(active_run.repo)
-            elif self._queue.count(active_run.repo.slug) > 0:
+            elif not active_run.interrupt_requested and self._queue.count(active_run.repo.slug) > 0:
                 pause_reason = (
                     diagnosis.failure_reason
                     or f"Previous run ended with status '{final_status}'."
@@ -1141,6 +1142,7 @@ class RunManager:
             reply_text=reply_text,
             prior_prompt=previous_run.prompt_text,
             pending_prompt=previous_run.pending_prompt,
+            session_id=previous_run.session_id,
         )
         return self.start_run(
             repo=repo,
@@ -1153,6 +1155,38 @@ class RunManager:
             continue_session=True,
             session_id=previous_run.session_id,
         )
+
+    def interrupt_and_continue(
+        self,
+        repo: ResolvedRepo,
+        run_id: str,
+        prompt_text: str,
+        timeout_seconds: float = 10.0,
+    ) -> tuple[RunMetadata, RunMetadata]:
+        with self._lock:
+            active_run = self._active_runs.get(repo.slug)
+            if active_run is not None and not active_run.done_event.is_set():
+                if active_run.metadata.run_id != run_id:
+                    raise NoActiveRunError(repo.slug)
+                active_run.interrupt_requested = True
+            else:
+                active_run = None
+
+        if active_run is None:
+            active_meta = self.get_active_run(repo.slug)
+            if active_meta is None or active_meta.run_id != run_id:
+                raise NoActiveRunError(repo.slug)
+
+        stopped_meta = self.stop_run(repo.slug, timeout_seconds=timeout_seconds, force=False)
+        if stopped_meta is None:
+            raise NoActiveRunError(repo.slug)
+
+        continued_meta = self.continue_run(
+            repo=repo,
+            previous_run=stopped_meta,
+            reply_text=prompt_text,
+        )
+        return stopped_meta, continued_meta
 
     def stop_run(
         self,

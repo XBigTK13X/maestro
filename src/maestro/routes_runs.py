@@ -87,6 +87,15 @@ class RunInputResponse(BaseModel):
     continued_from_run_id: str | None = None
 
 
+class InterruptRunRequest(BaseModel):
+    prompt: str
+
+
+class InterruptRunResponse(BaseModel):
+    interrupted_run: RunMetadata
+    run: RunMetadata
+
+
 class QueueJobRequest(BaseModel):
     mode: QueuedJobMode
     runner: str
@@ -471,6 +480,53 @@ def build_runs_router() -> APIRouter:
             mode="continuation",
             run=continued_run,
             continued_from_run_id=run_id,
+        )
+
+    @router.post("/runs/{run_id}/interrupt", response_model=InterruptRunResponse)
+    def api_interrupt_run(
+        repo_id: str,
+        run_id: str,
+        body: InterruptRunRequest,
+        request: Request,
+    ) -> InterruptRunResponse:
+        config = _get_config(request)
+        run_manager = _get_run_manager(request)
+        repo = _resolve_repo_or_404(config, repo_id)
+
+        cleaned_prompt = body.prompt.strip()
+        if not cleaned_prompt:
+            raise HTTPException(status_code=400, detail="Prompt must not be empty")
+
+        active_run = run_manager.get_active_run(repo.slug)
+        if active_run is None or active_run.run_id != run_id:
+            repo_state_dir = config.repo_state_dir(repo.slug)
+            located = find_run_files(repo_state_dir, run_id)
+            if located is None:
+                raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+            existing = load_run_metadata(located[1])
+            raise HTTPException(
+                status_code=409,
+                detail=f"Run '{run_id}' is not currently running (status: '{existing.status}')",
+            )
+
+        try:
+            interrupted_run, continued_run = run_manager.interrupt_and_continue(
+                repo=repo,
+                run_id=run_id,
+                prompt_text=cleaned_prompt,
+            )
+        except NoActiveRunError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except RepoBusyError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except UnknownRunnerError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except OSError as error:
+            raise HTTPException(status_code=500, detail=f"Failed to launch runner: {error}") from error
+
+        return InterruptRunResponse(
+            interrupted_run=interrupted_run,
+            run=continued_run,
         )
 
     @router.get("/queue", response_model=RepoQueueState)

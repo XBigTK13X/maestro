@@ -6,6 +6,7 @@ import {
   fetchRunDetail,
   fetchRunners,
   fetchRuns,
+  interruptRunApi,
   openRunStream,
   queueJobApi,
   reloadConfigApi,
@@ -17,8 +18,10 @@ import {
   toggleMarkdownApi,
 } from "/static/api.js"
 import {
+  canInterruptRun,
   extractFinalOutputBlock,
   renderInteractivePromptCard,
+  renderInterruptRunForm,
   renderLogViewer,
   renderRepoAlertBanner,
   resolveInteractiveRunContext,
@@ -38,6 +41,7 @@ import {
   renderQueuePanel,
   renderRunDetailMeta,
   renderRunHistory,
+  renderRunPromptProgress,
 } from "/static/render.js"
 
 const PROJECT_STORAGE_KEY = "maestro_selected_project"
@@ -65,6 +69,7 @@ const state = {
   rawLogBuffer: "",
   showFullLog: false,
   isSendingInput: false,
+  isInterruptingRun: false,
 }
 
 const dom = {
@@ -128,6 +133,10 @@ const dom = {
   runDetailTitle: document.getElementById("run-detail-title"),
   runDetailMeta: document.getElementById("run-detail-meta"),
   runStreamIndicator: document.getElementById("run-stream-indicator"),
+  runPromptProgress: document.getElementById("run-prompt-progress"),
+  runPromptProgressTrack: document.getElementById("run-prompt-progress-track"),
+  runPromptProgressFill: document.getElementById("run-prompt-progress-fill"),
+  runPromptProgressLabel: document.getElementById("run-prompt-progress-label"),
   runDetailUsage: document.getElementById("run-detail-usage"),
   runDetailPrompt: document.getElementById("run-detail-prompt"),
   runDetailGit: document.getElementById("run-detail-git"),
@@ -150,6 +159,9 @@ const dom = {
   toggleFullLogBtn: document.getElementById("toggle-full-log-btn"),
   runFinalOutput: document.getElementById("run-final-output"),
   runLogViewer: document.getElementById("run-log-viewer"),
+  runInterruptForm: document.getElementById("run-interrupt-form"),
+  runInterruptInput: document.getElementById("run-interrupt-input"),
+  runInterruptBtn: document.getElementById("run-interrupt-btn"),
 }
 
 let toastTimer = null
@@ -310,11 +322,21 @@ function syncControlsPanelVisibility() {
   dom.controlsPanel.classList.toggle("hidden", !hasVisibleControls)
 }
 
+function getInterruptFormElements() {
+  return {
+    formEl: dom.runInterruptForm,
+    inputEl: dom.runInterruptInput,
+    submitBtn: dom.runInterruptBtn,
+  }
+}
+
 function syncInteractivePromptUI() {
   const bannerContext = resolveInteractiveRunContext(state.repoDetail, null)
   renderRepoAlertBanner(getAlertBannerElements(), bannerContext)
   const cardContext = resolveInteractiveRunContext(state.repoDetail, state.inspectedRunMeta)
   renderInteractivePromptCard(getPromptCardElements(), cardContext, state.isSendingInput)
+  const interruptible = canInterruptRun(state.repoDetail, state.inspectedRunMeta)
+  renderInterruptRunForm(getInterruptFormElements(), interruptible, state.isInterruptingRun)
   syncControlsPanelVisibility()
 }
 
@@ -411,6 +433,8 @@ function renderWorkspaceFiles() {
   if (activeMd) {
     state.selectedMarkdownFile = activeMd.rel_path
   }
+
+  syncRunPromptProgress()
 }
 
 function syncProjectUrl(repoId, historyMode = "replace") {
@@ -519,6 +543,7 @@ async function loadSelectedRepoState(autoAttachStream = false, applyDefaults = f
     const matchingRun = runs.find((item) => item.run_id === state.selectedRunId)
     if (matchingRun) {
       state.inspectedRunMeta = matchingRun
+      syncRunPromptProgress()
       syncInteractivePromptUI()
     }
   }
@@ -564,6 +589,7 @@ async function selectRepo(repoId, historyMode = "push") {
     dom.runDetailPanel.classList.add("hidden")
     dom.runEmptyState.classList.remove("hidden")
     dom.runLogViewer.innerHTML = ""
+    syncRunPromptProgress()
     syncRunOutputView()
   } else {
     syncProjectUrl(repoId, historyMode === "push" ? "replace" : historyMode)
@@ -589,10 +615,31 @@ function getRunDetailElements() {
   }
 }
 
+function getRunPromptProgressElements() {
+  return {
+    progressEl: dom.runPromptProgress,
+    progressTrackEl: dom.runPromptProgressTrack,
+    progressFillEl: dom.runPromptProgressFill,
+    progressLabelEl: dom.runPromptProgressLabel,
+  }
+}
+
+function syncRunPromptProgress() {
+  const promptFiles = state.repoDetail && state.repoDetail.files
+    ? state.repoDetail.files.prompt_files
+    : []
+  renderRunPromptProgress(
+    getRunPromptProgressElements(),
+    promptFiles,
+    state.inspectedRunMeta,
+  )
+}
+
 function applyLiveRunStateChange(repoId, meta) {
   const isLive = meta.status === "running" || meta.status === "waiting_input"
   state.inspectedRunMeta = meta
   renderRunDetailMeta(getRunDetailElements(), meta, isLive)
+  syncRunPromptProgress()
   syncRunOutputView()
 
   const badgeStatusMap = {
@@ -635,6 +682,7 @@ async function attachRunStream(repoId, runMeta) {
   dom.runEmptyState.classList.add("hidden")
   renderRunHistory(dom.runHistoryList, state.runs, state.selectedRunId, handleSelectRun)
   renderRunDetailMeta(getRunDetailElements(), runMeta, true)
+  syncRunPromptProgress()
   dom.runLogViewer.textContent = "Waiting for agent output..."
   syncRunOutputView()
   syncInteractivePromptUI()
@@ -654,6 +702,7 @@ async function attachRunStream(repoId, runMeta) {
     }
     const isStillLive = detail.metadata.status === "running" || detail.metadata.status === "waiting_input"
     renderRunDetailMeta(getRunDetailElements(), detail.metadata, isStillLive)
+    syncRunPromptProgress()
     syncRunOutputView()
     syncInteractivePromptUI()
     if (!isStillLive) {
@@ -677,6 +726,7 @@ async function attachRunStream(repoId, runMeta) {
       state.inspectedRunMeta = meta
       const isLive = meta.status === "running" || meta.status === "waiting_input"
       renderRunDetailMeta(getRunDetailElements(), meta, isLive)
+      syncRunPromptProgress()
       if (meta.status === "waiting_input" || meta.status === "needs_input" || meta.status === "failed") {
         applyLiveRunStateChange(repoId, meta)
       }
@@ -706,7 +756,9 @@ async function attachRunStream(repoId, runMeta) {
       state.inspectedRunMeta = finalMeta
       state.showFullLog = false
       renderRunDetailMeta(getRunDetailElements(), finalMeta, false)
+      syncRunPromptProgress()
       syncRunOutputView()
+      syncInteractivePromptUI()
       await Promise.all([loadRepos(), loadSelectedRepoState(false)])
       if (state.repoDetail && state.repoDetail.active_run && state.repoDetail.active_run.run_id !== finalMeta.run_id) {
         attachRunStream(repoId, state.repoDetail.active_run)
@@ -752,6 +804,7 @@ async function handleSelectRun(runMeta, switchView = true) {
     const detail = await fetchRunDetail(state.selectedRepoId, runMeta.run_id)
     state.inspectedRunMeta = detail.metadata
     renderRunDetailMeta(getRunDetailElements(), detail.metadata, false)
+    syncRunPromptProgress()
     state.rawLogBuffer = detail.log_content || ""
     renderLogViewer(dom.runLogViewer, state.rawLogBuffer)
     syncRunOutputView()
@@ -1013,6 +1066,51 @@ async function handleAgentReplySubmit(event) {
   await handleSendInteractiveInput({ text: replyText, append_newline: true })
 }
 
+async function handleInterruptRunSubmit(event) {
+  event.preventDefault()
+  if (!state.selectedRepoId || state.isInterruptingRun) {
+    return
+  }
+  if (!canInterruptRun(state.repoDetail, state.inspectedRunMeta)) {
+    showToast("Current run is no longer active.", true)
+    syncInteractivePromptUI()
+    return
+  }
+  const promptText = dom.runInterruptInput.value.trim()
+  if (!promptText) {
+    showToast("Enter a prompt first.", true)
+    return
+  }
+  const repoId = state.selectedRepoId
+  const activeRunId = state.inspectedRunMeta.run_id
+  state.isInterruptingRun = true
+  dom.killRunBtn.disabled = true
+  syncInteractivePromptUI()
+  closeStream()
+  try {
+    const response = await interruptRunApi(repoId, activeRunId, promptText)
+    dom.runInterruptInput.value = ""
+    if (state.selectedRepoId !== repoId) {
+      return
+    }
+    await Promise.all([loadRepos(), loadSelectedRepoState(false)])
+    if (response && response.run) {
+      setActiveView("run")
+      attachRunStream(repoId, response.run)
+      showToast("Interrupted run and sent prompt in same session")
+    }
+  } catch (error) {
+    showToast(error.message, true)
+    if (state.selectedRepoId === repoId) {
+      await refreshCurrentRunView()
+    }
+  } finally {
+    state.isInterruptingRun = false
+    dom.killRunBtn.disabled = false
+    syncInteractivePromptUI()
+  }
+}
+
 async function handleReloadConfig() {
   dom.reloadConfigBtn.disabled = true
   try {
@@ -1080,6 +1178,7 @@ function bindEvents() {
   dom.promptRejectBtn.addEventListener("click", () => handleSendInteractiveInput({ action: "reject" }))
   dom.promptEnterBtn.addEventListener("click", () => handleSendInteractiveInput({ action: "enter" }))
   dom.agentReplyForm.addEventListener("submit", handleAgentReplySubmit)
+  dom.runInterruptForm.addEventListener("submit", handleInterruptRunSubmit)
   dom.runnerSelect.addEventListener("change", () => {
     populateModelsForRunner(dom.runnerSelect.value)
   })

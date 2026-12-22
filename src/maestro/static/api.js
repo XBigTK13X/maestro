@@ -132,6 +132,13 @@ export function sendRunInputApi(repoId, runId, payload) {
   })
 }
 
+export function interruptRunApi(repoId, runId, prompt) {
+  return requestJson(`/api/repos/${encodeURIComponent(repoId)}/runs/${encodeURIComponent(runId)}/interrupt`, {
+    method: "POST",
+    body: JSON.stringify({ prompt }),
+  })
+}
+
 export function openRunStream(repoId, runId, handlers, startOffset = 0) {
   const baseUrl = `/api/repos/${encodeURIComponent(repoId)}/runs/${encodeURIComponent(runId)}/stream`
   const streamUrl = startOffset > 0 ? `${baseUrl}?offset=${encodeURIComponent(String(startOffset))}` : baseUrl

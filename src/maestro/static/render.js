@@ -227,6 +227,45 @@ export function computePromptProgress(promptFile) {
   return { completed, total, percent }
 }
 
+export function renderPromptProgress(elements, promptFile) {
+  const { progressEl, progressTrackEl, progressFillEl, progressLabelEl } = elements
+  if (!progressEl || !progressFillEl || !progressLabelEl) {
+    return
+  }
+  if (!promptFile) {
+    progressEl.classList.add("hidden")
+    progressEl.classList.remove("complete")
+    progressFillEl.style.width = "0%"
+    if (progressTrackEl) {
+      progressTrackEl.setAttribute("aria-valuenow", "0")
+    }
+    progressLabelEl.textContent = ""
+    return
+  }
+  const progress = computePromptProgress(promptFile)
+  const taskWord = progress.total === 1 ? "task" : "tasks"
+  progressEl.classList.remove("hidden")
+  progressEl.classList.toggle("complete", promptFile.status === "COMPLETE")
+  progressFillEl.style.width = `${progress.percent}%`
+  if (progressTrackEl) {
+    progressTrackEl.setAttribute("aria-valuenow", String(progress.percent))
+  }
+  progressLabelEl.textContent = `${progress.completed}/${progress.total} ${taskWord}`
+}
+
+export function resolveRunPromptFile(promptFiles, runMeta) {
+  if (!runMeta || !runMeta.prompt_rel_path || !Array.isArray(promptFiles)) {
+    return null
+  }
+  return promptFiles.find((item) => item.rel_path === runMeta.prompt_rel_path) || null
+}
+
+export function renderRunPromptProgress(elements, promptFiles, runMeta) {
+  const matchedFile = resolveRunPromptFile(promptFiles, runMeta)
+  renderPromptProgress(elements, matchedFile)
+  return matchedFile
+}
+
 export function renderPromptInspector(elements, promptFiles, selectedFileRelPath, callbacks) {
   const {
     pathEl,
@@ -244,10 +283,10 @@ export function renderPromptInspector(elements, promptFiles, selectedFileRelPath
     if (pathEl) {
       pathEl.textContent = ""
     }
-    if (progressEl) {
-      progressEl.classList.add("hidden")
-      progressEl.classList.remove("complete")
-    }
+    renderPromptProgress(
+      { progressEl, progressTrackEl, progressFillEl, progressLabelEl },
+      null,
+    )
     badgeEl.className = "badge badge-muted"
     badgeEl.textContent = "NONE"
     bannerEl.className = "banner"
@@ -261,17 +300,10 @@ export function renderPromptInspector(elements, promptFiles, selectedFileRelPath
     pathEl.textContent = selectedFile.rel_path
   }
 
-  if (progressEl && progressFillEl && progressLabelEl) {
-    const progress = computePromptProgress(selectedFile)
-    const taskWord = progress.total === 1 ? "task" : "tasks"
-    progressEl.classList.remove("hidden")
-    progressEl.classList.toggle("complete", selectedFile.status === "COMPLETE")
-    progressFillEl.style.width = `${progress.percent}%`
-    if (progressTrackEl) {
-      progressTrackEl.setAttribute("aria-valuenow", String(progress.percent))
-    }
-    progressLabelEl.textContent = `${progress.completed}/${progress.total} ${taskWord}`
-  }
+  renderPromptProgress(
+    { progressEl, progressTrackEl, progressFillEl, progressLabelEl },
+    selectedFile,
+  )
 
   badgeEl.className = badgeClassForStatus(selectedFile.status)
   badgeEl.textContent = `${selectedFile.status} (${selectedFile.remaining_prompts} left)`

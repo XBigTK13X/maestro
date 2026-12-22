@@ -31,7 +31,7 @@ default_model = "claude-sonnet-5-5"
 
 [runners.claude]
 binary = "claude"
-default_flags = ["--permission-mode", "auto", "--output-format", "stream-json", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--verbose"]
+default_flags = ["--effort", "medium", "--permission-mode", "auto", "--output-format", "stream-json", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--verbose"]
 models = ["claude-sonnet-5-5", "claude-opus-5-5"]
 ```
 
