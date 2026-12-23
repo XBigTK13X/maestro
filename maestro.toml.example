@@ -45,3 +45,8 @@ models = ["gpt-6.3-astra"]
 binary = "opencode"
 default_flags = ["--format", "json", "--auto"]
 models = ["opencode-go/muse-ember-1.1", "opencode-go/kimi-k3.1-pro"]
+
+[runners.pi]
+binary = "pi"
+default_flags = ["--mode", "json"]
+models = []

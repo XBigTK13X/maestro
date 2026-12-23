@@ -162,6 +162,60 @@ def test_build_runner_command_for_all_runners():
         "resume specific",
     ]
 
+    pi_cfg = RunnerConfig(
+        binary="pi",
+        default_flags=["--mode", "json"],
+        models=["anthropic/claude-sonnet-4-5"],
+    )
+    assert build_runner_command(
+        "pi",
+        pi_cfg,
+        "refactor module",
+        model="anthropic/claude-sonnet-4-5",
+    ) == [
+        "pi",
+        "-p",
+        "--model",
+        "anthropic/claude-sonnet-4-5",
+        "--mode",
+        "json",
+        "refactor module",
+    ]
+    assert build_runner_command(
+        "pi",
+        pi_cfg,
+        "follow up",
+        model="anthropic/claude-sonnet-4-5",
+        continue_session=True,
+    ) == [
+        "pi",
+        "-p",
+        "--continue",
+        "--model",
+        "anthropic/claude-sonnet-4-5",
+        "--mode",
+        "json",
+        "follow up",
+    ]
+    assert build_runner_command(
+        "pi",
+        pi_cfg,
+        "resume specific",
+        model="anthropic/claude-sonnet-4-5",
+        continue_session=True,
+        session_id="pi-session-123",
+    ) == [
+        "pi",
+        "-p",
+        "--session",
+        "pi-session-123",
+        "--model",
+        "anthropic/claude-sonnet-4-5",
+        "--mode",
+        "json",
+        "resume specific",
+    ]
+
 
 def test_run_manager_streams_logs_persists_sidecar_and_captures_git(tmp_path):
     repo_dir = os.path.join(str(tmp_path), "demo")

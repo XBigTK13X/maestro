@@ -160,6 +160,10 @@ def detect_live_prompt(output_tail: str) -> LivePromptMatch | None:
 
 
 def _extract_session_id_from_json_obj(payload: dict[str, Any]) -> str | None:
+    if payload.get("type") == "session":
+        session_obj_id = payload.get("id")
+        if isinstance(session_obj_id, str) and session_obj_id.strip():
+            return session_obj_id.strip()
     for key in ("session_id", "sessionId", "sessionID", "thread_id", "conversation_id"):
         value = payload.get(key)
         if isinstance(value, str) and value.strip():
@@ -203,6 +207,41 @@ def _extract_assistant_text_from_json_obj(payload: dict[str, Any]) -> tuple[str 
                             text_parts.append(block_text.strip())
                 if text_parts:
                     return "\n".join(text_parts), False
+
+    if event_type == "message_end":
+        message = payload.get("message")
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip(), False
+            if isinstance(content, list):
+                text_parts: list[str] = []
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        block_text = block.get("text")
+                        if isinstance(block_text, str) and block_text.strip():
+                            text_parts.append(block_text.strip())
+                if text_parts:
+                    return "\n".join(text_parts), False
+
+    if event_type == "agent_end":
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            for message in reversed(messages):
+                if not isinstance(message, dict) or message.get("role") != "assistant":
+                    continue
+                content = message.get("content")
+                if isinstance(content, str) and content.strip():
+                    return content.strip(), True
+                if isinstance(content, list):
+                    text_parts = []
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            block_text = block.get("text")
+                            if isinstance(block_text, str) and block_text.strip():
+                                text_parts.append(block_text.strip())
+                    if text_parts:
+                        return "\n".join(text_parts), True
 
     if event_type == "text":
         part = payload.get("part")

@@ -75,7 +75,7 @@ def build_continuation_prompt(
     session_id: str | None = None,
 ) -> str:
     normalized_name = runner_name.strip().lower()
-    if normalized_name in ("claude", "codex", "opencode"):
+    if normalized_name in ("claude", "codex", "opencode", "pi"):
         return reply_text
     if normalized_name == "agy" and session_id and session_id.strip():
         return reply_text
@@ -153,6 +153,18 @@ def build_runner_command(
 
     if normalized_name == "opencode":
         command = [runner_config.binary, "run"]
+        if cleaned_session_id:
+            command.extend(["--session", cleaned_session_id])
+        elif continue_session:
+            command.append("--continue")
+        if effective_model:
+            command.extend(["--model", effective_model])
+        command.extend(runner_config.default_flags)
+        command.append(prompt)
+        return command
+
+    if normalized_name == "pi":
+        command = [runner_config.binary, "-p"]
         if cleaned_session_id:
             command.extend(["--session", cleaned_session_id])
         elif continue_session:

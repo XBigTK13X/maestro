@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from maestro.config import load_config, resolve_config_path
 
 
-DEFAULT_INSPECT_TOOLS = ("agy", "claude", "codex", "opencode")
+DEFAULT_INSPECT_TOOLS = ("agy", "claude", "codex", "opencode", "pi")
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~])")
 
 
@@ -419,6 +419,62 @@ def fetch_opencode_models(binary: str = "opencode", timeout: float = 20.0) -> li
     return models
 
 
+def parse_pi_models(output: str) -> list[ModelEntry]:
+    cleaned = _strip_ansi(output)
+    models: list[ModelEntry] = []
+    seen_ids: set[str] = set()
+
+    for raw_line in cleaned.splitlines():
+        if "\r" in raw_line:
+            raw_line = raw_line.rsplit("\r", 1)[-1]
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if set(stripped).issubset({"-", "=", "─", "━", " "}):
+            continue
+        parts = stripped.split()
+        if len(parts) == 1:
+            candidate = parts[0]
+            if "/" not in candidate:
+                continue
+            model_id = candidate
+        else:
+            provider = parts[0]
+            model_name = parts[1]
+            if provider.lower() == "provider" and model_name.lower() in ("model", "id", "model-id"):
+                continue
+            if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", provider):
+                continue
+            if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$", model_name):
+                continue
+            if len(parts) >= 3 and parts[2].lower() in ("models", "available", "found"):
+                continue
+            if model_name.startswith(f"{provider}/"):
+                model_id = model_name
+            else:
+                model_id = f"{provider}/{model_name}"
+        if model_id in seen_ids:
+            continue
+        seen_ids.add(model_id)
+        models.append(ModelEntry(id=model_id))
+
+    return models
+
+
+def fetch_pi_models(binary: str = "pi", timeout: float = 20.0) -> list[ModelEntry]:
+    completed = subprocess.run(
+        [binary, "--list-models"],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
+    models = parse_pi_models(completed.stdout)
+    if not models:
+        raise RuntimeError("pi --list-models returned no models")
+    return models
+
+
 def fetch_runner_models(
     tool: str,
     binary: str | None = None,
@@ -443,6 +499,8 @@ def fetch_runner_models(
             models = fetch_codex_models(binary=resolved_binary, timeout=timeout)
         elif normalized == "opencode":
             models = fetch_opencode_models(binary=resolved_binary, timeout=timeout)
+        elif normalized == "pi":
+            models = fetch_pi_models(binary=resolved_binary, timeout=timeout)
         else:
             return RunnerModels(
                 tool=normalized,
@@ -556,13 +614,13 @@ def _resolve_binaries_from_config(config_path: str | None) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="maestro.inspect_models",
-        description="Dump available models from agy, claude, codex, and opencode for building maestro.toml",
+        description="Dump available models from agy, claude, codex, opencode, and pi for building maestro.toml",
     )
     parser.add_argument("--config", default=None, help="Optional path to maestro.toml")
     parser.add_argument(
         "--tools",
         default=",".join(DEFAULT_INSPECT_TOOLS),
-        help="Comma-separated tools to inspect (default: agy,claude,codex,opencode)",
+        help="Comma-separated tools to inspect (default: agy,claude,codex,opencode,pi)",
     )
     parser.add_argument(
         "--toml",

@@ -7,6 +7,17 @@ from maestro.usage import PERIODS, UsageReport
 from maestro.usage_balances import format_currency
 
 
+def balance_provider_for_run(runner_name: str, model: str | None) -> str | None:
+    if runner_name.strip().lower() not in ("opencode", "pi") or not model:
+        return None
+    lowered_model = model.strip().lower()
+    if lowered_model.startswith("deepseek/"):
+        return "deepseek"
+    if lowered_model.startswith("aimlapi/"):
+        return "aimlapi"
+    return None
+
+
 def is_opencode_deepseek_model(runner_name: str, model: str | None) -> bool:
     return runner_name.strip().lower() == "opencode" and bool(
         model and model.strip().lower().startswith("deepseek/")

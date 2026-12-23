@@ -1,6 +1,6 @@
 # maestro
 
-Web server and browser UI for launching, queuing, and monitoring local AI coding agent jobs (`agy`, `claude`, `codex`, `opencode`) across your repositories.
+Web server and browser UI for launching, queuing, and monitoring local AI coding agent jobs (`agy`, `claude`, `codex`, `opencode`, `pi`) across your repositories.
 
 # usage
 

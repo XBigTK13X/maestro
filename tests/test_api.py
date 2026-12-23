@@ -68,6 +68,7 @@ def test_health_endpoint_ok_when_binaries_and_session_env_present(monkeypatch, t
     claude_path = _make_executable(bin_dir, "claude")
     codex_path = _make_executable(bin_dir, "codex")
     opencode_path = _make_executable(bin_dir, "opencode")
+    pi_path = _make_executable(bin_dir, "pi")
 
     monkeypatch.setenv("PATH", bin_dir)
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
@@ -90,6 +91,7 @@ def test_health_endpoint_ok_when_binaries_and_session_env_present(monkeypatch, t
     assert payload["runners"]["claude"]["resolved_path"] == claude_path
     assert payload["runners"]["codex"]["resolved_path"] == codex_path
     assert payload["runners"]["opencode"]["resolved_path"] == opencode_path
+    assert payload["runners"]["pi"]["resolved_path"] == pi_path
     assert payload["session_env"]["ok"] is True
     assert payload["session_env"]["sources"] == ["systemctl"]
     assert payload["session_env"]["hydrated_vars"] == ["DBUS_SESSION_BUS_ADDRESS"]
@@ -169,6 +171,8 @@ def test_usage_endpoint_uses_configured_runners_and_filters_tools(monkeypatch):
             "agy": RunnerConfig(binary="/usr/local/bin/agy"),
             "claude": RunnerConfig(binary="claude"),
             "codex": RunnerConfig(binary="codex"),
+            "opencode": RunnerConfig(binary="opencode"),
+            "pi": RunnerConfig(binary="pi"),
         }
     )
     app = create_app(config=config, hydrate_env=False)
@@ -178,11 +182,11 @@ def test_usage_endpoint_uses_configured_runners_and_filters_tools(monkeypatch):
     assert payload["services"][0]["name"] == "agy (Gemini)"
     assert payload["balances"][0]["name"] == "deepseek"
     assert payload["balances"][0]["summary"] == "$5.00"
-    assert captured_args[0][0] == ["agy", "claude", "codex"]
+    assert captured_args[0][0] == ["agy", "claude", "codex", "opencode"]
     assert captured_args[0][1]["agy"] == "/usr/local/bin/agy"
     assert captured_args[0][2] is True
 
-    filtered_code, filtered_payload = _asgi_get(app, "/api/usage", query_string="tools=agy,codex")
+    filtered_code, filtered_payload = _asgi_get(app, "/api/usage", query_string="tools=agy,codex,pi")
     assert filtered_code == 200
     assert captured_args[1][0] == ["agy", "codex"]
     assert captured_args[1][2] is False

@@ -66,12 +66,12 @@ from maestro.runner_support import (
     signal_process_tree,
     write_pid_lock,
 )
-from maestro.usage import UsageReport, collect_usage
+from maestro.usage import UsageReport, collect_usage, supports_usage
 from maestro.usage_delta import (
+    balance_provider_for_run,
     compute_job_usage,
     format_usage_delta_log_line,
     format_usage_log_line,
-    is_opencode_deepseek_model,
 )
 
 
@@ -308,13 +308,24 @@ class RunManager:
         if runner_config is None:
             return None
         try:
-            if is_opencode_deepseek_model(runner_name, model):
+            balance_provider = balance_provider_for_run(runner_name, model)
+            if balance_provider is not None:
+                if self._usage_collector is collect_usage:
+                    return self._usage_collector(
+                        tools=[],
+                        binaries={},
+                        cwd=repo_path,
+                        include_balances=True,
+                        balance_providers=[balance_provider],
+                    )
                 return self._usage_collector(
                     tools=[],
                     binaries={},
                     cwd=repo_path,
                     include_balances=True,
                 )
+            if not supports_usage(runner_name):
+                return None
             return self._usage_collector(
                 tools=[runner_name],
                 binaries={runner_name: runner_config.binary},

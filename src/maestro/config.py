@@ -151,6 +151,11 @@ def default_runners() -> dict[str, RunnerConfig]:
             default_flags=["--format", "json", "--auto"],
             models=[],
         ),
+        "pi": RunnerConfig(
+            binary="pi",
+            default_flags=["--mode", "json"],
+            models=[],
+        ),
     }
 
 

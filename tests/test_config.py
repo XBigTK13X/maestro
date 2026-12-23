@@ -23,7 +23,7 @@ def test_default_config_values():
     assert config.server.port == 8420
     assert config.runner_io.idle_prompt_seconds == 3.0
     assert config.state_dir == DEFAULT_STATE_DIR
-    assert set(config.runners.keys()) == {"agy", "claude", "codex", "opencode"}
+    assert set(config.runners.keys()) == {"agy", "claude", "codex", "opencode", "pi"}
     assert config.runners["agy"].binary == "agy"
     assert config.runners["claude"].binary == "claude"
     assert "--effort" in config.runners["claude"].default_flags
@@ -35,6 +35,8 @@ def test_default_config_values():
     assert config.runners["codex"].binary == "codex"
     assert config.runners["opencode"].binary == "opencode"
     assert config.runners["opencode"].default_flags == ["--format", "json", "--auto"]
+    assert config.runners["pi"].binary == "pi"
+    assert config.runners["pi"].default_flags == ["--mode", "json"]
     assert config.repo_state_dir("my-repo") == os.path.join(config.expanded_state_dir(), "my-repo")
 
 

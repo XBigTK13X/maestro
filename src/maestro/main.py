@@ -25,7 +25,7 @@ from maestro.session_env import (
     get_session_env_status,
     hydrate_session_env,
 )
-from maestro.usage import UsageReport, collect_usage
+from maestro.usage import UsageReport, collect_usage, supports_usage
 
 
 class RunnerHealth(BaseModel):
@@ -186,12 +186,17 @@ def create_app(
         configured_runners = app.state.config.runners
         if tools:
             raw_requested = [item.strip() for item in tools.split(",") if item.strip()]
-            include_balances = "deepseek" in raw_requested or "opencode" in raw_requested
+            include_balances = any(
+                item in raw_requested for item in ("deepseek", "aimlapi", "opencode")
+            )
             requested_tools = [
-                item for item in raw_requested if item != "deepseek" or item in configured_runners
+                item
+                for item in raw_requested
+                if supports_usage(item)
+                and (item not in ("deepseek", "aimlapi") or item in configured_runners)
             ]
         else:
-            requested_tools = list(configured_runners.keys())
+            requested_tools = [name for name in configured_runners.keys() if supports_usage(name)]
             include_balances = True
         binaries = {
             name: runner_cfg.binary

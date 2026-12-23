@@ -596,6 +596,81 @@ export function formatStreamJsonLine(lineText) {
     return []
   }
 
+  if (eventType === "session") {
+    const sessionPart = parsed.id ? ` session=${parsed.id}` : ""
+    return [{ text: `[pi session]${sessionPart}`, kind: "meta" }]
+  }
+
+  if (eventType === "message_update") {
+    const msgEvent = parsed.assistantMessageEvent && typeof parsed.assistantMessageEvent === "object"
+      ? parsed.assistantMessageEvent
+      : null
+    if (msgEvent && msgEvent.type === "text_delta" && typeof msgEvent.delta === "string" && msgEvent.delta.length > 0) {
+      return [{ text: msgEvent.delta, kind: "delta" }]
+    }
+    return []
+  }
+
+  if (eventType === "tool_execution_start") {
+    const toolName = parsed.toolName || "tool"
+    const detail = summarizeToolInput(toolName, parsed.args)
+    return [{
+      text: detail ? `[tool] ${toolName}: ${detail}` : `[tool] ${toolName}`,
+      kind: "tool",
+    }]
+  }
+
+  if (eventType === "tool_execution_end") {
+    const toolName = parsed.toolName || "tool"
+    const resultObj = parsed.result && typeof parsed.result === "object" ? parsed.result : null
+    const rawText = resultObj
+      ? extractToolResultText(resultObj.content)
+      : (typeof parsed.result === "string" ? parsed.result : "")
+    if (parsed.isError) {
+      return [{
+        text: `[tool error] ${toolName}: ${formatFullText(rawText || "command failed")}`,
+        kind: "error",
+      }]
+    }
+    if (rawText.trim()) {
+      return [{
+        text: formatToolOutput(rawText),
+        kind: "meta",
+      }]
+    }
+    return []
+  }
+
+  if (eventType === "message_end" && parsed.message && typeof parsed.message === "object") {
+    const msg = parsed.message
+    if (msg.role !== "assistant") {
+      return []
+    }
+    const entries = []
+    if (msg.stopReason === "error" && typeof msg.errorMessage === "string" && msg.errorMessage.trim()) {
+      entries.push({ text: `[error] ${msg.errorMessage.trim()}`, kind: "error" })
+    }
+    const metaParts = []
+    if (msg.stopReason && msg.stopReason !== "toolUse") {
+      metaParts.push(String(msg.stopReason))
+    }
+    if (msg.usage && typeof msg.usage === "object") {
+      const costObj = msg.usage.cost && typeof msg.usage.cost === "object" ? msg.usage.cost : null
+      if (costObj && typeof costObj.total === "number" && costObj.total > 0) {
+        metaParts.push(`$${costObj.total.toFixed(4)}`)
+      }
+      const totalTokens = Number(msg.usage.totalTokens)
+        || ((Number(msg.usage.input) || 0) + (Number(msg.usage.output) || 0))
+      if (totalTokens > 0 && msg.stopReason !== "toolUse") {
+        metaParts.push(`${totalTokens.toLocaleString()} tokens`)
+      }
+    }
+    if (metaParts.length > 0) {
+      entries.push({ text: `[done] ${metaParts.join(" | ")}`, kind: "meta" })
+    }
+    return entries
+  }
+
   if (eventType === "error") {
     const errVal = parsed.error && typeof parsed.error === "object" ? parsed.error.message : (parsed.error || parsed.message)
     return [{ text: `[error] ${errVal || "unknown error"}`, kind: "error" }]
@@ -791,6 +866,31 @@ export function extractFinalOutputBlock(rawLogText) {
       const textVal = (part && typeof part.text === "string" ? part.text : parsed.text) || ""
       if (textVal.trim()) {
         textAfterLastTool.push(textVal.trim())
+      }
+    } else if (parsed.type === "tool_execution_start" || parsed.type === "tool_execution_end") {
+      resetAfterTool()
+    } else if (parsed.type === "message_update") {
+      const msgEvent = parsed.assistantMessageEvent && typeof parsed.assistantMessageEvent === "object"
+        ? parsed.assistantMessageEvent
+        : null
+      if (msgEvent && msgEvent.type === "text_delta" && typeof msgEvent.delta === "string" && msgEvent.delta.length > 0) {
+        pendingAgentDelta += msgEvent.delta
+      }
+    } else if (parsed.type === "message_end" && parsed.message && typeof parsed.message === "object") {
+      if (parsed.message.role === "assistant") {
+        flushAgentDelta()
+        if (textAfterLastTool.length === 0) {
+          const content = parsed.message.content
+          if (typeof content === "string" && content.trim()) {
+            textAfterLastTool.push(content.trim())
+          } else if (Array.isArray(content)) {
+            for (const block of content) {
+              if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+                textAfterLastTool.push(block.text.trim())
+              }
+            }
+          }
+        }
       }
     } else if (parsed.type === "item.completed" && parsed.item && typeof parsed.item === "object") {
       if (parsed.item.type === "agent_message" || parsed.item.type === "assistant_message") {

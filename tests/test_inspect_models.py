@@ -151,3 +151,24 @@ def test_parse_opencode_models_handles_ansi_and_duplicates() -> None:
 
 def test_default_inspect_tools_includes_opencode() -> None:
     assert "opencode" in inspect_models.DEFAULT_INSPECT_TOOLS
+
+
+def test_parse_pi_models_handles_table_ansi_and_duplicates() -> None:
+    raw = (
+        "provider    model                         context  max-out  thinking  images\n"
+        "-----------------------------------------------------------------------------\n"
+        "\x1b[32manthropic\x1b[0m   claude-sonnet-4-5             200K     64K      yes       yes\n"
+        "openai      gpt-5.4                       400K     128K     yes       yes\n"
+        "anthropic   claude-sonnet-4-5             200K     64K      yes       yes\n"
+        "openrouter  anthropic/claude-3.5-sonnet   200K     8K       no        yes\n"
+    )
+    parsed = inspect_models.parse_pi_models(raw)
+    assert [item.id for item in parsed] == [
+        "anthropic/claude-sonnet-4-5",
+        "openai/gpt-5.4",
+        "openrouter/anthropic/claude-3.5-sonnet",
+    ]
+
+
+def test_default_inspect_tools_includes_pi() -> None:
+    assert "pi" in inspect_models.DEFAULT_INSPECT_TOOLS

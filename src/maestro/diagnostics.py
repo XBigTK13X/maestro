@@ -84,6 +84,12 @@ def _extract_json_errors(output_text: str) -> list[str]:
                 msg_val = parsed.get("message")
                 if isinstance(msg_val, str) and msg_val.strip():
                     errors.append(msg_val.strip())
+        if parsed.get("type") == "message_end":
+            message_obj = parsed.get("message")
+            if isinstance(message_obj, dict) and message_obj.get("stopReason") == "error":
+                err_msg = message_obj.get("errorMessage")
+                if isinstance(err_msg, str) and err_msg.strip():
+                    errors.append(err_msg.strip())
         if parsed.get("event") == "result":
             result_obj = parsed.get("result")
             if isinstance(result_obj, dict):

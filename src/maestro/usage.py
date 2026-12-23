@@ -17,12 +17,25 @@ from typing import Any, Iterable, Mapping
 
 from pydantic import BaseModel, Field
 
-from maestro.usage_balances import ApiBalance, BalanceEntry, collect_deepseek_balance
+from maestro.terminal_screen import TerminalScreen
+from maestro.usage_balances import (
+    ApiBalance,
+    BalanceEntry,
+    DEFAULT_BALANCE_PROVIDERS,
+    collect_aimlapi_balance,
+    collect_deepseek_balance,
+)
 
 
 DEFAULT_USAGE_TOOLS = ("agy", "claude", "codex", "opencode")
 PERIODS = ("Window", "Weekly", "Monthly")
 WARNING_PERCENT = 80
+PANEL_ROWS = 60
+PANEL_COLS = 150
+
+
+def supports_usage(tool: str) -> bool:
+    return tool.strip().lower() in DEFAULT_USAGE_TOOLS
 
 PERCENT_PATTERN = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%\s*(used|left|remaining)?", re.I)
 WINDOW_PATTERN = r"(?:5|five)[-\s]*(?:hours?|hrs?|h)|sliding\s*window|current\s*session"
@@ -40,6 +53,7 @@ CLAUDE_TRUST_PROMPT_PATTERN = re.compile(
     r"quick\s*safety\s*check|trust\s*this\s*folder|enter\s*to\s*confirm",
     re.I,
 )
+CLAUDE_REFRESHING_PATTERN = re.compile(r"refreshing\s+usage", re.I)
 
 
 @dataclass(frozen=True)
@@ -382,6 +396,7 @@ def read_panel(
         else r"for\s*shortcuts|[❯›]"
     )
     buffer = bytearray()
+    screen = TerminalScreen(rows=PANEL_ROWS, cols=PANEL_COLS) if tool == "claude" else None
     sent = False
     refresh_at: float | None = None
     settle_at: float | None = None
@@ -408,8 +423,13 @@ def read_panel(
             raise
         if not chunk:
             break
+        if screen is not None:
+            screen.feed(chunk)
         if b"\x1b[6n" in chunk:
-            os.write(master_fd, b"\x1b[1;1R")
+            if screen is not None:
+                os.write(master_fd, f"\x1b[{screen.row + 1};{screen.col + 1}R".encode("ascii"))
+            else:
+                os.write(master_fd, b"\x1b[1;1R")
         buffer.extend(chunk)
         text = plain_text(bytes(buffer))
         if not sent:
@@ -434,8 +454,25 @@ def read_panel(
             if settle_at is None and panel_complete(tool, values):
                 settle_at = time.monotonic() + 0.75
             continue
+        if tool == "claude" and screen is not None:
+            screen_text = screen.text()
+            is_refreshing = bool(CLAUDE_REFRESHING_PATTERN.search(screen_text))
+            parsed = parse_panel(tool, screen_text)
+            for period, limit in parsed.items():
+                if limit is not None:
+                    values[period] = limit
+            if is_refreshing:
+                settle_at = None
+            elif panel_complete(tool, {tool: values}):
+                if values.get("Monthly") is not None:
+                    break
+                if settle_at is None:
+                    settle_at = time.monotonic() + 0.75
+            if re.search(r"load\s*usage\s*data.*?retry", screen_text, re.I | re.S):
+                break
+            continue
         parsed = parse_panel(tool, text)
-        if tool in ("codex", "claude"):
+        if tool == "codex":
             merge_limits(values, parsed)
             complete = panel_complete(tool, {tool: values})
         else:
@@ -460,7 +497,7 @@ def fetch_panel(
     executable = binary or tool
     master_fd, slave_fd = pty.openpty()
     try:
-        termios.tcsetwinsize(slave_fd, (60, 150))
+        termios.tcsetwinsize(slave_fd, (PANEL_ROWS, PANEL_COLS))
         try:
             process = subprocess.Popen(
                 [executable],
@@ -705,26 +742,39 @@ def collect_usage(
     binaries: Mapping[str, str] | None = None,
     cwd: str | None = None,
     include_balances: bool = False,
+    balance_providers: Iterable[str] | None = None,
 ) -> UsageReport:
-    tool_list = list(DEFAULT_USAGE_TOOLS if tools is None else tools)
+    raw_tools = DEFAULT_USAGE_TOOLS if tools is None else tools
+    tool_list = [tool for tool in raw_tools if supports_usage(tool)]
     binary_map = dict(binaries or {})
     raw_results: dict[str, dict[str, dict[str, Limit | None]]] = {}
     errors: dict[str, str] = {}
-    balances: list[ApiBalance] = []
+    balance_collectors = {
+        "deepseek": collect_deepseek_balance,
+        "aimlapi": collect_aimlapi_balance,
+    }
+    requested_balances: list[str] = []
+    if include_balances:
+        raw_providers = DEFAULT_BALANCE_PROVIDERS if balance_providers is None else balance_providers
+        for provider in raw_providers:
+            normalized = provider.strip().lower()
+            if normalized in balance_collectors and normalized not in requested_balances:
+                requested_balances.append(normalized)
+    raw_balances: dict[str, ApiBalance] = {}
 
-    worker_count = len(tool_list) + (1 if include_balances else 0)
+    worker_count = len(tool_list) + len(requested_balances)
     if worker_count > 0:
         with ThreadPoolExecutor(max_workers=worker_count) as pool:
             pending: dict[Any, tuple[str, str]] = {
                 pool.submit(fetch_usage, tool, binary_map.get(tool), cwd): ("tool", tool)
                 for tool in tool_list
             }
-            if include_balances:
-                pending[pool.submit(collect_deepseek_balance)] = ("balance", "deepseek")
+            for provider in requested_balances:
+                pending[pool.submit(balance_collectors[provider])] = ("balance", provider)
             for future in as_completed(pending):
                 kind, target = pending[future]
                 if kind == "balance":
-                    balances.append(future.result())
+                    raw_balances[target] = future.result()
                     continue
                 try:
                     rows = future.result()
@@ -732,6 +782,8 @@ def collect_usage(
                     errors[target] = str(error)
                     rows = {}
                 raw_results[target] = rows or {target: {}}
+
+    balances = [raw_balances[provider] for provider in requested_balances if provider in raw_balances]
 
     services: list[ServiceUsage] = []
     for tool in tool_list:

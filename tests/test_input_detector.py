@@ -125,6 +125,35 @@ def test_extract_session_id_from_claude_codex_and_plain_text():
     assert opencode_detected.session_id == "ses_opencode_123"
     assert opencode_detected.pending_prompt == "Should I overwrite the existing migration?"
 
+    pi_jsonl = "\n".join(
+        [
+            json.dumps(
+                {
+                    "type": "session",
+                    "version": 3,
+                    "id": "pi-sess-789",
+                    "cwd": "/tmp/demo",
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "message_end",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "text", "text": "Should I run the database migration now?"}
+                        ],
+                    },
+                }
+            ),
+        ]
+    )
+    assert extract_session_id(pi_jsonl, runner_name="pi") == "pi-sess-789"
+    pi_detected = detect_post_exit_needs_input(pi_jsonl, runner_name="pi")
+    assert pi_detected.needs_input is True
+    assert pi_detected.session_id == "pi-sess-789"
+    assert pi_detected.pending_prompt == "Should I run the database migration now?"
+
     assert extract_session_id("Just regular output without identifiers.\n") is None
 
 

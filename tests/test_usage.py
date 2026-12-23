@@ -2,11 +2,15 @@ from datetime import datetime
 import io
 import json
 import os
+import pty
 import sqlite3
 import subprocess
+import threading
+import time
 
 import pytest
 
+from maestro.terminal_screen import TerminalScreen
 from maestro.usage import (
     Limit,
     collect_usage,
@@ -17,17 +21,22 @@ from maestro.usage import (
     parse_agy_panel,
     parse_panel,
     plain_text,
+    read_panel,
     reset_time,
     resolve_claude_cwd,
 )
 from maestro.usage_balances import (
     ApiBalance,
     BalanceEntry,
+    collect_aimlapi_balance,
     collect_deepseek_balance,
+    fetch_aimlapi_balance,
     fetch_deepseek_balance,
     format_balance,
+    load_aimlapi_key,
     load_deepseek_key,
 )
+from maestro.usage_delta import balance_provider_for_run
 
 
 def test_plain_text_strips_ansi_sequences():
@@ -485,11 +494,232 @@ def test_collect_usage_includes_balances_when_requested(monkeypatch):
             ],
         )
 
+    def fake_collect_aimlapi():
+        return ApiBalance(
+            name="aimlapi",
+            available=True,
+            summary="$12.17",
+            error=None,
+            infos=[
+                BalanceEntry(
+                    currency="USD",
+                    total="12.17",
+                    granted="0.00",
+                    topped_up="12.17",
+                )
+            ],
+        )
+
     monkeypatch.setattr("maestro.usage.fetch_usage", fake_fetch_usage)
     monkeypatch.setattr("maestro.usage.collect_deepseek_balance", fake_collect_deepseek)
+    monkeypatch.setattr("maestro.usage.collect_aimlapi_balance", fake_collect_aimlapi)
 
     report = collect_usage(tools=["opencode"], include_balances=True)
     assert len(report.services) == 1
-    assert len(report.balances) == 1
-    assert report.balances[0].name == "deepseek"
+    assert [balance.name for balance in report.balances] == ["deepseek", "aimlapi"]
     assert report.balances[0].summary == "$10.00"
+    assert report.balances[1].summary == "$12.17"
+
+    aiml_only = collect_usage(
+        tools=[],
+        include_balances=True,
+        balance_providers=["aimlapi"],
+    )
+    assert [balance.name for balance in aiml_only.balances] == ["aimlapi"]
+
+
+def test_load_aimlapi_key_prefers_pi_then_opencode_then_env(tmp_path):
+    pi_auth = os.path.join(str(tmp_path), "pi-auth.json")
+    opencode_auth = os.path.join(str(tmp_path), "opencode-auth.json")
+
+    with open(pi_auth, "w", encoding="utf-8") as handle:
+        json.dump({"aimlapi": {"type": "api_key", "key": "pi-aiml-key"}}, handle)
+    with open(opencode_auth, "w", encoding="utf-8") as handle:
+        json.dump({"aimlapi": {"key": "opencode-aiml-key"}}, handle)
+
+    assert (
+        load_aimlapi_key(
+            pi_auth_path=pi_auth,
+            opencode_auth_path=opencode_auth,
+            env={"AIMLAPI_API_KEY": "env-aiml-key"},
+        )
+        == "pi-aiml-key"
+    )
+
+    missing_pi = os.path.join(str(tmp_path), "missing-pi.json")
+    assert (
+        load_aimlapi_key(
+            pi_auth_path=missing_pi,
+            opencode_auth_path=opencode_auth,
+            env={"AIMLAPI_API_KEY": "env-aiml-key"},
+        )
+        == "opencode-aiml-key"
+    )
+
+    missing_opencode = os.path.join(str(tmp_path), "missing-opencode.json")
+    assert (
+        load_aimlapi_key(
+            pi_auth_path=missing_pi,
+            opencode_auth_path=missing_opencode,
+            env={"AIMLAPI_API_KEY": "env-aiml-key"},
+        )
+        == "env-aiml-key"
+    )
+
+    with pytest.raises(RuntimeError, match="AIML API key not found"):
+        load_aimlapi_key(
+            pi_auth_path=missing_pi,
+            opencode_auth_path=missing_opencode,
+            env={},
+        )
+
+
+def test_fetch_and_collect_aimlapi_balance(tmp_path, monkeypatch):
+    pi_auth = os.path.join(str(tmp_path), "pi-auth.json")
+    with open(pi_auth, "w", encoding="utf-8") as handle:
+        json.dump({"aimlapi": {"type": "api_key", "key": "aiml-test-key"}}, handle)
+
+    captured_request: dict[str, object] = {}
+
+    class FakeResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    def fake_urlopen(request, timeout=15):
+        captured_request["url"] = request.full_url
+        captured_request["auth"] = request.get_header("Authorization")
+        payload = json.dumps({"current_balance": 12.17, "currency": "USD"}).encode("utf-8")
+        return FakeResponse(payload)
+
+    monkeypatch.setattr("maestro.usage_balances.urllib.request.urlopen", fake_urlopen)
+
+    balance = fetch_aimlapi_balance(
+        pi_auth_path=pi_auth,
+        opencode_auth_path=os.path.join(str(tmp_path), "missing.json"),
+        env={},
+    )
+    assert captured_request["url"] == "https://api.aimlapi.com/v2/billing"
+    assert captured_request["auth"] == "Bearer aiml-test-key"
+    assert balance.name == "aimlapi"
+    assert balance.available is True
+    assert balance.summary == "$12.17"
+    assert balance.infos[0].total == "12.17"
+
+    missing = collect_aimlapi_balance(
+        pi_auth_path=os.path.join(str(tmp_path), "missing-pi.json"),
+        opencode_auth_path=os.path.join(str(tmp_path), "missing-oc.json"),
+        env={},
+    )
+    assert missing.name == "aimlapi"
+    assert missing.available is False
+    assert missing.summary == "N/A"
+    assert missing.error == "AIML API key not found in pi credentials"
+
+
+def test_balance_provider_for_run():
+    assert balance_provider_for_run("pi", "aimlapi/minimax/m2.5") == "aimlapi"
+    assert balance_provider_for_run("pi", "deepseek/deepseek-chat") == "deepseek"
+    assert balance_provider_for_run("opencode", "deepseek/deepseek-chat") == "deepseek"
+    assert balance_provider_for_run("opencode", "aimlapi/gpt-4o") == "aimlapi"
+    assert balance_provider_for_run("claude", "claude-sonnet-5-6") is None
+
+
+def test_collect_usage_excludes_unsupported_tools_like_pi(monkeypatch):
+    seen_tools: list[str] = []
+
+    def fake_fetch_usage(tool, binary=None, cwd=None):
+        seen_tools.append(tool)
+        return {
+            tool: {
+                "Window": Limit(used=10.0, reset="Dec 14 13:00"),
+                "Weekly": Limit(used=20.0, reset="Dec 20 00:00"),
+            }
+        }
+
+    monkeypatch.setattr("maestro.usage.fetch_usage", fake_fetch_usage)
+
+    report = collect_usage(tools=["agy", "pi", "opencode"])
+    assert set(seen_tools) == {"agy", "opencode"}
+    assert [service.tool for service in report.services] == ["agy", "opencode"]
+
+
+def test_terminal_screen_applies_in_place_cursor_updates_and_erases():
+    screen = TerminalScreen(rows=10, cols=80)
+    screen.feed(
+        b"  Current session\r\n"
+        b"  bar  13% used\r\n"
+        b"  Resets 5:50pm\r\n"
+        b"  Refreshing usage\xe2\x80\xa6\r\n"
+    )
+    assert "13% used" in screen.text()
+    assert "Refreshing usage" in screen.text()
+
+    screen.feed(b"\x1b[3A\x1b[8G18\x1b[2B\r\x1b[K")
+    rendered = screen.text()
+    assert "18% used" in rendered
+    assert "13% used" not in rendered
+    assert "Refreshing usage" not in rendered
+
+
+def test_terminal_screen_handles_deferred_wrap_and_split_utf8():
+    screen = TerminalScreen(rows=5, cols=6)
+    utf8_ellipsis = "…".encode("utf-8")
+    screen.feed(b"123456\r\nabc" + utf8_ellipsis[:2])
+    screen.feed(utf8_ellipsis[2:])
+    lines = screen.text().splitlines()
+    assert lines[0] == "123456"
+    assert lines[1] == "abc…"
+
+
+def test_read_panel_claude_waits_for_refresh_and_parses_in_place_update():
+    master_fd, slave_fd = pty.openpty()
+
+    class DummyProcess:
+        def poll(self):
+            return None
+
+    def writer():
+        try:
+            os.write(slave_fd, b"\xe2\x9d\xaf ")
+            received = b""
+            deadline = time.monotonic() + 5.0
+            while b"/usage" not in received and time.monotonic() < deadline:
+                chunk = os.read(slave_fd, 1024)
+                if not chunk:
+                    break
+                received += chunk
+
+            initial_frame = (
+                b"\r\n"
+                b"  Current session\r\n"
+                b"  bar  13% used\r\n"
+                b"  Resets 5:50pm (America/Chicago)\r\n"
+                b"  Current week (all models)\r\n"
+                b"  bar  50% used\r\n"
+                b"  Resets Dec 26, 2pm (America/Chicago)\r\n"
+                b"  Refreshing usage\xe2\x80\xa6\r\n"
+            )
+            os.write(slave_fd, initial_frame)
+            time.sleep(0.9)
+            diff_update = (
+                b"\x1b[6A\x1b[8G18"
+                b"\x1b[3B\x1b[8G51"
+                b"\x1b[2B\r\x1b[K"
+            )
+            os.write(slave_fd, diff_update)
+        finally:
+            os.close(slave_fd)
+
+    writer_thread = threading.Thread(target=writer, daemon=True)
+    writer_thread.start()
+    try:
+        values = read_panel("claude", master_fd, DummyProcess(), response_timeout=5.0)
+    finally:
+        os.close(master_fd)
+        writer_thread.join(timeout=2.0)
+
+    assert values["Window"].used == 18.0
+    assert values["Weekly"].used == 51.0
