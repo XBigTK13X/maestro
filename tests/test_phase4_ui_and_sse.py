@@ -269,6 +269,8 @@ def test_phase4_static_assets_and_markup(tmp_path):
         "prompt-progress-track",
         "prompt-progress-fill",
         "prompt-progress-label",
+        "prompt-collapse-bar",
+        "toggle-all-prompts-btn",
         "run-prompt-progress",
         "run-prompt-progress-track",
         "run-prompt-progress-fill",
@@ -284,7 +286,7 @@ def test_phase4_static_assets_and_markup(tmp_path):
         "agent-reply-send-btn",
     ):
         assert f'id="{element_id}"' in html
-    assert html.index('id="prompt-progress"') < html.index('id="prompt-lines"')
+    assert html.index('id="prompt-progress"') < html.index('id="prompt-collapse-bar"') < html.index('id="prompt-lines"')
     assert html.index('id="run-detail-meta"') < html.index('id="run-prompt-progress"') < html.index('id="run-output-section"')
 
     css_code, _css_headers, css_bytes = _asgi_raw_request(app, "GET", "/static/styles.css")
@@ -298,6 +300,7 @@ def test_phase4_static_assets_and_markup(tmp_path):
         ".log-line-user-input",
         ".prompt-progress",
         ".prompt-progress-fill",
+        ".prompt-collapse-bar",
     ):
         assert css_token in css_text
 
@@ -345,7 +348,7 @@ def test_frontend_javascript_syntax_and_logic():
         "const interactiveSource = " + json.dumps(interactive_source) + ";\n"
         "const strippedInteractive = interactiveSource.replace(/^import .*$/gm, '');\n"
         "const combined = renderSource.replace(/^export /gm, '') + '\\n' + strippedInteractive.replace(/^export /gm, '');\n"
-        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, computePromptProgress, resolveRunPromptFile, renderRunPromptProgress, isUserInputLogLine, resolveInteractiveRunContext };');\n"
+        "const loader = new Function(combined + '\\nreturn { badgeClassForStatus, computePromptProgress, computeVisiblePromptLines, resolveRunPromptFile, renderRunPromptProgress, isUserInputLogLine, resolveInteractiveRunContext };');\n"
         "const api = loader();\n"
         "if (api.badgeClassForStatus('WAITING_INPUT') !== 'badge badge-waiting-input') throw new Error('bad waiting badge');\n"
         "if (api.badgeClassForStatus('NEEDS_INPUT') !== 'badge badge-needs-input') throw new Error('bad needs badge');\n"
@@ -361,6 +364,33 @@ def test_frontend_javascript_syntax_and_logic():
         "if (pComplete.completed !== 5 || pComplete.total !== 5 || pComplete.percent !== 100) throw new Error('bad complete progress');\n"
         "const pEmpty = api.computePromptProgress({ status: 'PENDING', total_prompts: 0, remaining_prompts: 0 });\n"
         "if (pEmpty.completed !== 0 || pEmpty.total !== 0 || pEmpty.percent !== 0) throw new Error('bad empty progress');\n"
+        "function makeLines(count, arrowLineNumber) {\n"
+        "  const result = [];\n"
+        "  for (let ii = 1; ii <= count; ii += 1) {\n"
+        "    result.push({ line_number: ii, raw_text: 'Prompt ' + ii, is_blank: false, has_arrow: ii === arrowLineNumber });\n"
+        "  }\n"
+        "  return result;\n"
+        "}\n"
+        "const visShort = api.computeVisiblePromptLines({ lines: makeLines(5, 5) }, false);\n"
+        "if (visShort.canCollapse || visShort.isCollapsed || visShort.lines.length !== 5) throw new Error('should not collapse within first 5 rows');\n"
+        "const visNoArrow = api.computeVisiblePromptLines({ lines: makeLines(8, -1) }, false);\n"
+        "if (visNoArrow.canCollapse || visNoArrow.lines.length !== 8) throw new Error('should not collapse without arrow');\n"
+        "const visCollapsed = api.computeVisiblePromptLines({ lines: makeLines(8, 6) }, false);\n"
+        "if (!visCollapsed.canCollapse || !visCollapsed.isCollapsed || visCollapsed.hiddenCount !== 4 || visCollapsed.hiddenPromptCount !== 4 || visCollapsed.lines.length !== 4 || visCollapsed.lines[0].line_number !== 5) throw new Error('bad collapsed slice at row 6');\n"
+        "const visExpanded = api.computeVisiblePromptLines({ lines: makeLines(8, 6) }, true);\n"
+        "if (!visExpanded.canCollapse || visExpanded.isCollapsed || visExpanded.lines.length !== 8 || visExpanded.hiddenPromptCount !== 4) throw new Error('bad expanded slice');\n"
+        "const spacedLines = [\n"
+        "  { line_number: 1, raw_text: 'P1', is_blank: false, has_arrow: false },\n"
+        "  { line_number: 2, raw_text: '', is_blank: true, has_arrow: false },\n"
+        "  { line_number: 3, raw_text: 'P2', is_blank: false, has_arrow: false },\n"
+        "  { line_number: 4, raw_text: '', is_blank: true, has_arrow: false },\n"
+        "  { line_number: 5, raw_text: 'P3', is_blank: false, has_arrow: false },\n"
+        "  { line_number: 6, raw_text: '', is_blank: true, has_arrow: false },\n"
+        "  { line_number: 7, raw_text: '-> P4', is_blank: false, has_arrow: true },\n"
+        "  { line_number: 8, raw_text: 'P5', is_blank: false, has_arrow: false },\n"
+        "];\n"
+        "const visSpaced = api.computeVisiblePromptLines({ lines: spacedLines }, false);\n"
+        "if (!visSpaced.isCollapsed || visSpaced.hiddenPromptCount !== 2 || visSpaced.lines[0].line_number !== 5 || visSpaced.lines.length !== 4) throw new Error('bad spaced lines collapse');\n"
         "function makeClassList(initial) {\n"
         "  const items = new Set(initial);\n"
         "  return {\n"

@@ -266,7 +266,73 @@ export function renderRunPromptProgress(elements, promptFiles, runMeta) {
   return matchedFile
 }
 
-export function renderPromptInspector(elements, promptFiles, selectedFileRelPath, callbacks) {
+export function computeVisiblePromptLines(promptFile, showAll = false, collapseThreshold = 5) {
+  const lines = promptFile && Array.isArray(promptFile.lines) ? promptFile.lines : []
+  if (lines.length === 0) {
+    return {
+      lines: [],
+      hiddenCount: 0,
+      hiddenPromptCount: 0,
+      canCollapse: false,
+      isCollapsed: false,
+    }
+  }
+  const arrowIndex = lines.findIndex((lineItem) => lineItem.has_arrow)
+  if (arrowIndex < collapseThreshold) {
+    return {
+      lines,
+      hiddenCount: 0,
+      hiddenPromptCount: 0,
+      canCollapse: false,
+      isCollapsed: false,
+    }
+  }
+  let startIndex = -1
+  for (let ii = arrowIndex - 1; ii >= 0; ii -= 1) {
+    if (!lines[ii].is_blank) {
+      startIndex = ii
+      break
+    }
+  }
+  if (startIndex <= 0) {
+    return {
+      lines,
+      hiddenCount: 0,
+      hiddenPromptCount: 0,
+      canCollapse: false,
+      isCollapsed: false,
+    }
+  }
+  const hiddenLines = lines.slice(0, startIndex)
+  const hiddenPromptCount = hiddenLines.filter((lineItem) => !lineItem.is_blank).length
+  if (hiddenPromptCount === 0) {
+    return {
+      lines,
+      hiddenCount: 0,
+      hiddenPromptCount: 0,
+      canCollapse: false,
+      isCollapsed: false,
+    }
+  }
+  if (showAll) {
+    return {
+      lines,
+      hiddenCount: 0,
+      hiddenPromptCount,
+      canCollapse: true,
+      isCollapsed: false,
+    }
+  }
+  return {
+    lines: lines.slice(startIndex),
+    hiddenCount: startIndex,
+    hiddenPromptCount,
+    canCollapse: true,
+    isCollapsed: true,
+  }
+}
+
+export function renderPromptInspector(elements, promptFiles, selectedFileRelPath, callbacks, options = {}) {
   const {
     pathEl,
     badgeEl,
@@ -275,13 +341,19 @@ export function renderPromptInspector(elements, promptFiles, selectedFileRelPath
     progressFillEl,
     progressLabelEl,
     bannerEl,
+    collapseBarEl,
+    toggleAllBtn,
     linesEl,
   } = elements
+  const showAllPrompts = Boolean(options && options.showAllPrompts)
   linesEl.innerHTML = ""
 
   if (!promptFiles || promptFiles.length === 0) {
     if (pathEl) {
       pathEl.textContent = ""
+    }
+    if (collapseBarEl) {
+      collapseBarEl.classList.add("hidden")
     }
     renderPromptProgress(
       { progressEl, progressTrackEl, progressFillEl, progressLabelEl },
@@ -320,11 +392,27 @@ export function renderPromptInspector(elements, promptFiles, selectedFileRelPath
   }
 
   if (!selectedFile.lines || selectedFile.lines.length === 0) {
+    if (collapseBarEl) {
+      collapseBarEl.classList.add("hidden")
+    }
     linesEl.appendChild(createElement("div", "empty-state", "This prompt file is empty."))
     return selectedFile
   }
 
-  for (const lineItem of selectedFile.lines) {
+  const visibility = computeVisiblePromptLines(selectedFile, showAllPrompts)
+  if (collapseBarEl && toggleAllBtn) {
+    collapseBarEl.classList.toggle("hidden", !visibility.canCollapse)
+    if (visibility.canCollapse) {
+      if (visibility.isCollapsed) {
+        const promptWord = visibility.hiddenPromptCount === 1 ? "prompt" : "prompts"
+        toggleAllBtn.textContent = `Show all prompts (${visibility.hiddenPromptCount} earlier ${promptWord} hidden)`
+      } else {
+        toggleAllBtn.textContent = "Hide earlier prompts"
+      }
+    }
+  }
+
+  for (const lineItem of visibility.lines) {
     const lineClasses = ["prompt-line"]
     if (lineItem.has_arrow) {
       lineClasses.push("active")

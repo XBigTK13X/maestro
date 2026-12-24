@@ -532,6 +532,12 @@ html, body {
   margin-bottom: 0;
 }
 
+.prompt-collapse-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+
 .prompt-lines {
   display: flex;
   flex-direction: column;

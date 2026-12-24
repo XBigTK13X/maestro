@@ -68,6 +68,7 @@ const state = {
   eventSource: null,
   rawLogBuffer: "",
   showFullLog: false,
+  showAllPrompts: false,
   isSendingInput: false,
   isInterruptingRun: false,
 }
@@ -118,6 +119,8 @@ const dom = {
   promptProgressFill: document.getElementById("prompt-progress-fill"),
   promptProgressLabel: document.getElementById("prompt-progress-label"),
   promptBanner: document.getElementById("prompt-banner"),
+  promptCollapseBar: document.getElementById("prompt-collapse-bar"),
+  toggleAllPromptsBtn: document.getElementById("toggle-all-prompts-btn"),
   promptLines: document.getElementById("prompt-lines"),
   markdownProgressBadge: document.getElementById("markdown-progress-badge"),
   markdownChecklist: document.getElementById("markdown-checklist"),
@@ -385,8 +388,12 @@ function renderWorkspaceFiles() {
   const files = detail.files
   updateViewDropdownCounts()
 
+  const previousPromptFile = state.selectedPromptFile
   if (!state.selectedPromptFile || !files.prompt_files.some((item) => item.rel_path === state.selectedPromptFile)) {
     state.selectedPromptFile = files.active_prompt_file || (files.prompt_files[0] ? files.prompt_files[0].rel_path : null)
+  }
+  if (state.selectedPromptFile !== previousPromptFile) {
+    state.showAllPrompts = false
   }
   if (!state.selectedMarkdownFile || !files.markdown_files.some((item) => item.rel_path === state.selectedMarkdownFile)) {
     state.selectedMarkdownFile = files.markdown_files[0] ? files.markdown_files[0].rel_path : null
@@ -401,6 +408,8 @@ function renderWorkspaceFiles() {
       progressFillEl: dom.promptProgressFill,
       progressLabelEl: dom.promptProgressLabel,
       bannerEl: dom.promptBanner,
+      collapseBarEl: dom.promptCollapseBar,
+      toggleAllBtn: dom.toggleAllPromptsBtn,
       linesEl: dom.promptLines,
     },
     files.prompt_files,
@@ -409,6 +418,9 @@ function renderWorkspaceFiles() {
       onRunLine: async (relPath, lineNumber) => {
         await handleSelectLineAndRun(relPath, lineNumber)
       },
+    },
+    {
+      showAllPrompts: state.showAllPrompts,
     },
   )
   if (activePrompt) {
@@ -582,10 +594,12 @@ async function selectRepo(repoId, historyMode = "push") {
     state.selectedPromptFile = null
     state.selectedMarkdownFile = null
     state.tappedLineNumber = null
+    state.showAllPrompts = false
     state.selectedRunId = null
     state.inspectedRunMeta = null
     state.rawLogBuffer = ""
     state.showFullLog = false
+    state.showAllPrompts = false
     dom.runDetailPanel.classList.add("hidden")
     dom.runEmptyState.classList.remove("hidden")
     dom.runLogViewer.innerHTML = ""
@@ -1118,6 +1132,7 @@ async function handleReloadConfig() {
     state.selectedPromptFile = null
     state.selectedMarkdownFile = null
     state.tappedLineNumber = null
+    state.showAllPrompts = false
     await Promise.all([loadRunners(), loadRepos()])
     if (state.selectedRepoId) {
       const selectedRepoSummary = state.repos.find((item) => item.slug === state.selectedRepoId)
@@ -1199,6 +1214,10 @@ function bindEvents() {
   dom.toggleFullLogBtn.addEventListener("click", () => {
     state.showFullLog = !state.showFullLog
     syncRunOutputView()
+  })
+  dom.toggleAllPromptsBtn.addEventListener("click", () => {
+    state.showAllPrompts = !state.showAllPrompts
+    renderWorkspaceFiles()
   })
   dom.refreshJobsBtn.addEventListener("click", async () => {
     await loadSelectedRepoState(false)
